@@ -26,16 +26,17 @@ test('r221: SSAA — размер фиксированной точки и ра�
 test('r221: SSAA — шаг заполнения дыр в шейдере EDL', () => {
   assert.match(VIEWER, /uniform float uMedianR; uniform float uHoleFill; uniform float uHoleStep;/);
   assert.match(VIEWER, /\* uTexel \* max\(uHoleStep, 1\.0\)/);
-  assert.match(VIEWER, /'uHoleFill', 'uHoleStep'\]/);
+  assert.match(VIEWER, /'uHoleFill', 'uHoleStep', 'uSharpen'\]/);
   assert.match(VIEWER, /uHoleStep, \(this\._ssaa \|\| 1\)\)/);
 });
 
 test('r221: профиль lixeledl — 2x SSAA + ACES-тон + компенсация насыщенности', () => {
-  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio \(EDL, 2× SSAA\)'/);
+  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, EDL, ACES\)'/);
   assert.match(APP, /lixeledl: \{[^}]*ssaa: 2/);
   assert.match(APP, /lixeledl: \{[^}]*gradeTone: 0\.45/);
-  assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.25/);
-  assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.05/);
+  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.55/);
+  assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.30/);
+  assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.20/);
   assert.match(APP, /lixeledl: \{[^}]*bright: 1\.05/);
   // старые целевые величины Lixel остаются
   assert.match(APP, /lixeledl: \{[^}]*edlRadius: 2\.2/);
@@ -49,7 +50,7 @@ test('r221: applyProfileToViewer прокидывает SSAA и полную ц�
 });
 
 test('r221: пункт меню 3DGS «Lixel Studio 4.0» и окно больше по размеру', () => {
-  assert.match(APP, /'Lixel Studio 4\.0: фотореалистичный 3DGS'/);
+  assert.match(APP, /'Lixel Studio 4\.0: 3DGS \(отдельное окно\)'/);
   assert.match(MAIN, /bim:openSplat/);
   assert.match(MAIN, /width: 2560, height: 1440, title: 'BIM Twin — Lixel Studio 4\.0: 3DGS \(фотореализм\)'/);
   assert.match(MAIN, /win\.maximize\(\)/);

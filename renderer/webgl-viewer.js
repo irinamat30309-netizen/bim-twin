@@ -273,7 +273,7 @@
   uniform sampler2D uCol; uniform sampler2D uDep;
   uniform vec2 uTexel; uniform float uNear; uniform float uFar; uniform float uStrength; uniform float uRadius;
   uniform float uSmooth; uniform float uSmoothY; uniform float uEdlTol;
-  uniform float uMedianR; uniform float uHoleFill; uniform float uHoleStep;
+  uniform float uMedianR; uniform float uHoleFill; uniform float uHoleStep; uniform float uSharpen;
   float lin(float d){ float z = d * 2.0 - 1.0; return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear)); }
   void main(){
     vec3 c = texture(uCol, vUv).rgb;
@@ -380,6 +380,20 @@
       // тёмная обводка не превращается в «чёрные» контуры; для нашей шкалы 2.5/0.68.
       float shade = clamp(exp(-sum * uStrength * 2.5), 0.68, 1.0);
       c *= shade;
+    }
+    // r222: умеренная резкость (unsharp) на финальном композите — поднимает локальный контраст
+    // «фотографичности» на SSAA-кадре, не возвращая крапинку (соседи уже усреднены суперсэмплингом).
+    if(uSharpen > 0.0001){
+      vec3 acc = vec3(0.0); float wsum = 0.0;
+      for(int i = 0; i < 8; i++){
+        float a = float(i) * 0.7853981634;
+        vec2 off = vec2(cos(a), sin(a)) * uTexel;
+        float dn = texture(uDep, vUv + off).r;
+        if(dn >= 1.0) continue;
+        if(abs(lin(dn) - lin(d0)) > 0.05) continue;
+        acc += texture(uCol, vUv + off).rgb; wsum += 1.0;
+      }
+      if(wsum > 3.0){ vec3 blur = acc / wsum; c = clamp(c + (c - blur) * uSharpen, 0.0, 1.0); }
     }
     frag = vec4(c, 1.0);
   }`;
@@ -3274,7 +3288,7 @@
         const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, EDL_VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, EDL_FS)); gl.linkProgram(p);
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('EDL link: ' + gl.getProgramInfoLog(p));
         this._edlProg = p; this._edlU = {};
-        for (const k of ['uCol', 'uDep', 'uTexel', 'uNear', 'uFar', 'uStrength', 'uRadius', 'uSmooth', 'uSmoothY', 'uEdlTol', 'uMedianR', 'uHoleFill', 'uHoleStep']) this._edlU[k] = gl.getUniformLocation(p, k);
+        for (const k of ['uCol', 'uDep', 'uTexel', 'uNear', 'uFar', 'uStrength', 'uRadius', 'uSmooth', 'uSmoothY', 'uEdlTol', 'uMedianR', 'uHoleFill', 'uHoleStep', 'uSharpen']) this._edlU[k] = gl.getUniformLocation(p, k);
         const aP = gl.getAttribLocation(p, 'aP');
         this._edlVao = gl.createVertexArray(); gl.bindVertexArray(this._edlVao);
         const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -3337,6 +3351,7 @@
       gl.uniform1f(this._edlU.uMedianR, (this._photoMedianR != null && this._photoMedianR > 1.5) ? 2.0 : 1.0);
     gl.uniform1f(this._edlU.uHoleFill, this._photoHoleFill ? 1.0 : 0.0);
       gl.uniform1f(this._edlU.uHoleStep, (this._ssaa || 1));
+      gl.uniform1f(this._edlU.uSharpen, (this._photoSharpen != null ? this._photoSharpen : 0));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST); gl.useProgram(this.prog); gl.activeTexture(gl.TEXTURE0);
     }
@@ -4911,6 +4926,9 @@
     setEdlThreshold(t) { const v = +t; if (isFinite(v)) this._edlTol = Math.max(0.005, Math.min(0.5, v)); this.render(); return this._edlTol; }
     // r220: радиус выборки EDL в пикселях — прямая аналогия EdlOutline в Lixel Studio (2.2 px).
     setEdlRadius(px) { const v = +px; if (isFinite(v)) this._edlRadius = Math.max(0.5, Math.min(8, v)); this.render(); return this._edlRadius; }
+    // r222: резкость финального композита (unsharp по цвету с гейтом по глубине) — 0..1.5.
+    setSharpen(v) { const n = +v; if (isFinite(n)) this._photoSharpen = Math.max(0, Math.min(1.5, n)); this.render(); return this._photoSharpen || 0; }
+    getSharpen() { return this._photoSharpen || 0; }
     // r199: EDL как у Lixel (EdlOutline), но с порогом по глубине: контур только на реальных разрывах,
     // а не на каждой паре соседних точек. Сила 0.5–1.2, порог 0.03–0.05 м.
     setEdl(on, strength, tol) {

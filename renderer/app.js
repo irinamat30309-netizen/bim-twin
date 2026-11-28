@@ -1,4 +1,4 @@
-﻿/* BIM Twin — renderer v0.4 (Phase A: persistence + CRUD + uploads + backup). */
+/* BIM Twin — renderer v0.4 (Phase A: persistence + CRUD + uploads + backup). */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -231,7 +231,7 @@
     // r221: 2× SSAA (canvas 5120×2880 на окне 2560×1440) + ACES-тон как у референсов «После»:
     // «крапинка» падает в 4–8 раз, градиент/края растут на 16 %, цвет белых панелей/кирпича ближе
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
-    lixeledl: { label: 'Lixel Studio (EDL, 2× SSAA)', soft: false, ssaa: 2, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.25, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 1.0, gradeExposure: 1.05, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, EDL, ACES)', soft: false, ssaa: 2, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.55, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -285,6 +285,7 @@
       if (viewer.setPhotoLumaStrength) viewer.setPhotoLumaStrength(pr.smoothYK || 0);
       if (viewer.setPhotoMedianRadius) viewer.setPhotoMedianRadius(pr.medianR || 1);
       if (viewer.setPhotoHoleFill) viewer.setPhotoHoleFill(pr.holeFill !== false);
+      if (viewer.setSharpen) viewer.setSharpen(pr.sharpen != null ? pr.sharpen : 0);
       if (viewer.setPhotoSmoothPasses) viewer.setPhotoSmoothPasses(pr.smoothPasses || 1);
       if (viewer.setPhotoSize) viewer.setPhotoSize(pr.minPx != null && pr.maxPx != null);
       // EDL управляется профилем только если он его явно задаёт; ручной EDL пользователя не сбрасываем,
@@ -346,7 +347,7 @@
       // r220: «Lixel Studio (EDL)» — целевой вид по референсам Lixel: 2 px, EDL-радиус 2.2,
       // все точки файла; выбран DEFAULT (измеренно ближе всего к «До/После» по крапинке/яркости).
       if (!grp.items.some(function (i) { return i && i.id === 'profileLixelEdl'; })) {
-        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio (EDL, 2× SSAA)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio: 2× суперсэмплинг, 2 px точки, EDL-радиус 2.2 (EdlOutline), все точки, ACES-тон; DEFAULT' };
+        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio 4.0 (2× SSAA, EDL, ACES)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio 4.0: 2× суперсэмплинг, 2 px точки, EDL-радиус 2.2 (EdlOutline), все точки, ACES-тон + unsharp (чёткость); DEFAULT' };
         grp.items.push(lxe); if (C.byId) C.byId.profileLixelEdl = lxe; added = true;
       }
       if (added) {
@@ -2864,6 +2865,37 @@
       } catch (e) { console.warn('splat load', e); toast('Не удалось открыть файл: ' + (e && e.message ? e.message : e)); }
     }
     const openSplatPicker = () => { const inp = splatInput(); inp.onchange = () => { openSplatFile(inp.files && inp.files[0]); inp.value = ''; }; inp.click(); };
+    // r222: «Lixel Studio 4.0» — фотореалистичный 3DGS прямо в окне приложения (встроенный .sog).
+    async function openBundledSplat(which) {
+      try {
+        if (!(API && API.readSplatBundle)) { toast('3DGS доступен в десктоп-версии'); return; }
+        const kind = which || 'fasad-3dgs';
+        toast(kind === 'cloud-splats' ? 'Загружаю фото-сплаты облака («Lixel Studio 4.0»)…' : 'Загружаю фотореалистичный 3DGS («Lixel Studio 4.0»)…');
+        const r = await API.readSplatBundle(kind);
+        if (!r || !r.ok) { toast((r && r.message) || 'пакет сплэтов не найден в сборке'); return; }
+        const buf = _b64ToBuf(r.base64);
+        await window._bimOpenSplat(buf, r.name || (kind + '.splat'));
+        try {
+          const SV = window.SplatViewer;
+          if (SV && SV.isOpen && SV.isOpen()) {
+            if (SV.setUpSign) SV.setUpSign(-1);
+            if (SV.setBackground) SV.setBackground('linear-gradient(#4f86cf 0%, #9dbfe4 42%, #e9f2fb 100%)');
+            if (kind === 'cloud-splats') {
+              // облако-сплаты: обзор фасада из кадра облака (Y-up)
+              if (SV.frameOverview) SV.frameOverview([0.25, 0.45, 0.9], 1.5);
+              if (SV.setPointScale) SV.setPointScale(1.0);
+              if (SV.setMaxPx) SV.setMaxPx(80);
+            } else {
+              // 3DGS: родной спавн/тур вьюера (обход как в Lixel Studio), только небо и размер сплэтов
+              if (SV.setPointScale) SV.setPointScale(1.0);
+              if (SV.setMaxPx) SV.setMaxPx(120);
+            }
+            if (SV.setExposure) SV.setExposure(1.05);
+          }
+        } catch (_) {}
+      } catch (e) { console.warn('[bundled-splat]', e); toast('Не удалось открыть 3DGS'); }
+    }
+    window.__bimOpenBundledSplat = openBundledSplat;
 
     /* === LCC2: глобальный шлюз — вызывается из lcc2-loader.js ===
      * Повторяет логику openSplatFile, но принимает готовый ArrayBuffer.
@@ -3435,7 +3467,8 @@
         GI('git-compare', 'Совмещение сканов (ICP)', () => withBusy(gb, 'Совмещение (ICP)…', geomRegister)),
         GI('shapes', 'Lixel: очистить и заполнить (поверхность)', () => withBusy(gb, 'Lixel-поверхность…', geomMesh)),
         GI('scan-eye', 'Lixel: максимум (depth 12, 1 см)', () => withBusy(gb, 'Lixel-максимум…', () => geomMesh(true))),
-        GI('scan-eye', 'Lixel Studio 4.0: фотореалистичный 3DGS', () => { try { if (API && API.openSplat) API.openSplat().then((r) => { if (r && r.ok === false) toast(r.message || '3DGS-вьюер не найден'); }).catch(() => toast('Не удалось открыть 3DGS')); else toast('3DGS доступен в десктоп-версии'); } catch (e) { toast('Не удалось открыть 3DGS'); } }),
+        GI('scan-eye', 'Lixel Studio 4.0: облако как фото-сплаты (в окне)', () => openBundledSplat('cloud-splats')),
+        GI('camera', 'Lixel Studio 4.0: фотореализм 3DGS (окно 2560)', () => { try { if (API && API.openSplat) API.openSplat().then((r) => { if (r && r.ok === false) toast(r.message || '3DGS-вьюер не найден'); }).catch(() => toast('Не удалось открыть 3DGS')); else toast('3DGS доступен в десктоп-версии'); } catch (e) { toast('Не удалось открыть 3DGS'); } }),
         { sep: true },
         GI('sparkles', 'Облако → 3DGS (настройки + тур)', () => openSplatConvertDialog()),
         GI('save', 'Сохранить 3DGS (.ply)', () => saveConvertedSplat()),

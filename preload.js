@@ -145,6 +145,7 @@ contextBridge.exposeInMainWorld('bimAPI', {
   pdalRun: (a) => inv('bim:pdalRun', a),
   installPyDeps: () => inv('bim:installPyDeps'),
   openSplat: () => inv('bim:openSplat'),
+  readSplatBundle: (which) => inv('bim:readSplatBundle', which),
   ensurePyDeps: () => inv('bim:ensurePyDeps'),
   onPySetupProgress: (cb) => { const h = (_e, d) => { try { cb(d); } catch (_) {} }; try { ipcRenderer.on('bim:pySetupProgress', h); } catch (_) {} return () => { try { ipcRenderer.removeListener('bim:pySetupProgress', h); } catch (_) {} }; },
   readDocument: (docId) => inv('bim:readDocument', docId),

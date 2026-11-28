@@ -2329,6 +2329,38 @@
     getPointScale: function () { return S.sizeMul; },
     setMaxPx: function (v) { S.maxPx = Math.max(4, Math.min(200, +v || 50)); return S.maxPx; },
     getMaxPx: function () { return S.maxPx; },
+    // r222: программная установка камеры (для встроенного вида «как в Lixel Studio»).
+    setUpSign: function (v) { S.cam.upSign = (+v < 0) ? -1 : 1; S.needsSort = true; return S.cam.upSign; },
+    getCamera: function () { return { eye: S.cam.eye.slice(), yaw: S.cam.yaw, pitch: S.cam.pitch, upSign: S.cam.upSign, walk: !!S.walk }; },
+    // r222: фон сцены (небо): CSS-градиент под прозрачным canvas.
+    setBackground: function (css) { if (S.wrap) { S.wrap.style.background = css || '#0a0d12'; } if (S.canvas) { S.canvas.style.background = 'transparent'; } return !!S.wrap; },
+    // r222: обзор всего скана снаружи (стартовый кадр «как в Lixel Studio»).
+    frameOverview: function (dir, kMul) {
+      var b = S.bounds;
+      if (!b || !b.lo || !b.hi) return false;
+      var c = [(b.lo[0] + b.hi[0]) / 2, (b.lo[1] + b.hi[1]) / 2, (b.lo[2] + b.hi[2]) / 2];
+      var r = b.radius || (0.5 * Math.hypot(b.hi[0] - b.lo[0], b.hi[1] - b.lo[1], b.hi[2] - b.lo[2]));
+      r = Math.max(1e-3, r);
+      var d = dir || [0.55, 0.95, 0.75];
+      var L = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) || 1;
+      var k = (typeof kMul === 'number' && isFinite(kMul)) ? Math.max(1.05, Math.min(4.5, kMul)) : 1.6;
+      var eye = [c[0] + d[0] / L * r * k, c[1] + d[1] / L * r * k, c[2] + d[2] / L * r * k];
+      return api.setCameraView(eye, c);
+    },
+    setCameraView: function (eye, target) {
+      if (!eye || !target) return false;
+      var e = [+eye[0], +eye[1], +eye[2]], t = [+target[0], +target[1], +target[2]];
+      var d = [t[0] - e[0], t[1] - e[1], t[2] - e[2]];
+      var len = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      if (!(len > 1e-6)) return false;
+      S.cam.eye = e;
+      S.cam.yaw = Math.atan2(d[0], d[2]);
+      S.cam.pitch = Math.asin(Math.max(-0.999, Math.min(0.999, d[1] / len)));
+      S.walk = false; try { setPressed(S.walkBtn, false); } catch (_) {}
+      S.lockY = e[1];
+      S.needsSort = true;
+      return true;
+    },
     // exposed for tests
     _buildCollisionGrid: buildCollisionGrid,
     _worldBlocked: worldBlocked,

@@ -4017,8 +4017,29 @@ function registerIpc() {
       const win = new BrowserWindow({ width: 2560, height: 1440, title: 'BIM Twin — Lixel Studio 4.0: 3DGS (фотореализм)', backgroundColor: '#0b0d10', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, webgl: true, backgroundThrottling: false } });
       try { win.maximize(); } catch (_) {}
       try { win.setMenuBarVisibility(false); } catch (_) {}
-      win.loadFile(file).catch((e) => { try { win.destroy(); } catch (_) {} });
+      // r222: фон-небо (equirect JPEG рядом с вьюером) — как дневное небо в референсах Lixel Studio.
+      win.loadFile(file, { query: { skybox: 'sky.jpg' } }).catch((e) => { try { win.destroy(); } catch (_) {} });
       return { ok: true, path: file };
+    } catch (e) { return { ok: false, message: String((e && e.message) || e) }; }
+  });
+  // r222: чтение встроенного 3DGS-пакета для показа фотореализма прямо в окне приложения.
+  const SPLAT_BUNDLES = { 'fasad-3dgs': 'fasad-3dgs.splat', 'cloud-splats': 'cloud-splats.splat' };
+  ipcMain.handle('bim:readSplatBundle', async (_e, which) => {
+    try {
+      const bases = [path.join(__dirname, 'resources', 'splat'), path.join(process.resourcesPath || '', 'splat')];
+      const want = SPLAT_BUNDLES[String(which || 'fasad-3dgs')] || SPLAT_BUNDLES['fasad-3dgs'];
+      const variants = [want, 'fasad-3dgs.splat', 'fasad-3dgs.ply'];
+      let file = '', name = '';
+      for (const b of bases) {
+        for (const v of variants) {
+          try { const c = path.join(b, v); if (fs.existsSync(c)) { file = c; name = v; break; } } catch (_) {}
+        }
+        if (file) break;
+      }
+      if (!file) return { ok: false, message: 'пакет сплэтов не найден в сборке (' + want + ')' };
+      const st = await fs.promises.stat(file);
+      const buf = await fs.promises.readFile(file);
+      return { ok: true, name, size: st.size, base64: buf.toString('base64') };
     } catch (e) { return { ok: false, message: String((e && e.message) || e) }; }
   });
   // r205: автоматическая установка Python+Open3D при первом запуске (без консоли и кликов).
