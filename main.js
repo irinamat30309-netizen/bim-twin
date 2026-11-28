@@ -4007,6 +4007,19 @@ function registerIpc() {
       return { ok: true, python: true, pythonBin: py, numpy: !!(r && r.numpy), scipy: !!(r && r.scipy), open3d: !!(r && r.open3d), pdal: !!(r && r.pdal), pyVersion: (r && r.python) || null, cloudCompare: !!ccBin() };
     } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   });
+  // r217: фотореалистичный 3DGS-вьюер (SuperSplat, встроенный HTML со сплатами).
+  ipcMain.handle('bim:openSplat', async () => {
+    try {
+      const cand = [path.join(__dirname, 'resources', 'splat', 'fasad-3dgs.html'), path.join(process.resourcesPath || '', 'splat', 'fasad-3dgs.html')];
+      let file = '';
+      for (const c of cand) { try { if (c && fs.existsSync(c)) { file = c; break; } } catch (_) {} }
+      if (!file) return { ok: false, message: '3DGS-файл не найден в сборке' };
+      const win = new BrowserWindow({ width: 1600, height: 1000, title: 'BIM Twin — 3DGS (фотореализм)', backgroundColor: '#0b0d10', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, webgl: true, backgroundThrottling: false } });
+      try { win.setMenuBarVisibility(false); } catch (_) {}
+      win.loadFile(file).catch((e) => { try { win.destroy(); } catch (_) {} });
+      return { ok: true, path: file };
+    } catch (e) { return { ok: false, message: String((e && e.message) || e) }; }
+  });
   // r205: автоматическая установка Python+Open3D при первом запуске (без консоли и кликов).
   let _pyDepsPromise = null;
   ipcMain.handle('bim:ensurePyDeps', async (event) => {

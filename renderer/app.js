@@ -3396,6 +3396,7 @@
         GI('git-compare', 'Совмещение сканов (ICP)', () => withBusy(gb, 'Совмещение (ICP)…', geomRegister)),
         GI('shapes', 'Lixel: очистить и заполнить (поверхность)', () => withBusy(gb, 'Lixel-поверхность…', geomMesh)),
         GI('scan-eye', 'Lixel: максимум (depth 12, 1 см)', () => withBusy(gb, 'Lixel-максимум…', () => geomMesh(true))),
+        GI('scan-eye', 'Lixel 3DGS: фотореалистичный вид', () => { try { if (API && API.openSplat) API.openSplat().then((r) => { if (r && r.ok === false) toast(r.message || '3DGS-вьюер не найден'); }).catch(() => toast('Не удалось открыть 3DGS')); else toast('3DGS доступен в десктоп-версии'); } catch (e) { toast('Не удалось открыть 3DGS'); } }),
         { sep: true },
         GI('sparkles', 'Облако → 3DGS (настройки + тур)', () => openSplatConvertDialog()),
         GI('save', 'Сохранить 3DGS (.ply)', () => saveConvertedSplat()),
