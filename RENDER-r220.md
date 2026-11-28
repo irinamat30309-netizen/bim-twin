@@ -196,11 +196,14 @@ memmap-выход). Параметры PCL-эквивалента:
   (16 PNG, 75.9 МБ): `01_our_lixeledl_close20`, `02_lixel_las_lixeledl_close20`, `03/04…macro10`,
   `05/06…dvor/wide`, `07/08…lixel1`, `10/11 — монтажи «наш vs Lixel-LAS» на одном ракурсе`,
   `12 — 1 px vs Lixel-LAS`, `13 — наш vs эталон Lixel Studio «Окна»`, `14 — зум 1:1 ×3`,
-  `20 — плоские орто до/после/эталон`, `21/22 — наш вьюер до/после очистки`.
+  `20 — плоские орто до/после/эталон`, `21/22 — наш вьюер до/после очистки`,
+  `23/24 — до/после очистки (2-up и 2× зум панелей)`.
 - Инструмент очистки добавлен в репозиторий: `tools/cloud-mls-clean.py` (PCL-эквивалент
   RadiusOutlierRemoval + MovingLeastSquares, CLI `filter` / `mls`, параметры по умолчанию из §5).
 - Полный отчёт: `RENDER-r220.md` (этот файл); краткая записка: `START-HERE-r220.txt`.
-- Коммит/пуш: agent/ui-redesign и main. Пакет: TBD-PACKAGE.
+- Коммит/пуш: agent/ui-redesign и main (200c51f + этот отчёт).
+- Пакет: `bim-twin-r220-full.zip` (Downloads + Desktop), рядом — `.sha256` с контрольной суммой;
+  `C:\Users\bob\Desktop\BIM-Twin-GOTOVO` обновлена (приложение r220, отчёт, скриншоты, README-ГОТОВО).
 
 ## 9. Ограничения и что дальше
 
