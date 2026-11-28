@@ -40,7 +40,7 @@ test('r220: EDL-профиль управляет setEdl из профиля', (
   assert.match(PRE, /renderProfileOverride: process\.env\.BIM_RENDER_PROFILE/);
 });
 test('r220: профиль lixeledl — целевой вид Lixel Studio (2 px + EDL 2.2)', () => {
-  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio \(EDL\)'/);
+  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio \(EDL/);
   assert.match(APP, /lixeledl: \{[^}]*fixedPx: 2\.0/);
   assert.match(APP, /lixeledl: \{[^}]*edl: true/);
   assert.match(APP, /lixeledl: \{[^}]*edlRadius: 2\.2/);

@@ -4014,7 +4014,8 @@ function registerIpc() {
       let file = '';
       for (const c of cand) { try { if (c && fs.existsSync(c)) { file = c; break; } } catch (_) {} }
       if (!file) return { ok: false, message: '3DGS-файл не найден в сборке' };
-      const win = new BrowserWindow({ width: 1600, height: 1000, title: 'BIM Twin — 3DGS (фотореализм)', backgroundColor: '#0b0d10', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, webgl: true, backgroundThrottling: false } });
+      const win = new BrowserWindow({ width: 2560, height: 1440, title: 'BIM Twin — Lixel Studio 4.0: 3DGS (фотореализм)', backgroundColor: '#0b0d10', autoHideMenuBar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, webgl: true, backgroundThrottling: false } });
+      try { win.maximize(); } catch (_) {}
       try { win.setMenuBarVisibility(false); } catch (_) {}
       win.loadFile(file).catch((e) => { try { win.destroy(); } catch (_) {} });
       return { ok: true, path: file };

@@ -273,7 +273,7 @@
   uniform sampler2D uCol; uniform sampler2D uDep;
   uniform vec2 uTexel; uniform float uNear; uniform float uFar; uniform float uStrength; uniform float uRadius;
   uniform float uSmooth; uniform float uSmoothY; uniform float uEdlTol;
-  uniform float uMedianR; uniform float uHoleFill;
+  uniform float uMedianR; uniform float uHoleFill; uniform float uHoleStep;
   float lin(float d){ float z = d * 2.0 - 1.0; return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear)); }
   void main(){
     vec3 c = texture(uCol, vUv).rgb;
@@ -289,7 +289,7 @@
         for(int i = -2; i <= 2; i++){
           for(int j = -2; j <= 2; j++){
             if(i == 0 && j == 0) continue;
-            vec2 off = vec2(float(i), float(j)) * uTexel;
+            vec2 off = vec2(float(i), float(j)) * uTexel * max(uHoleStep, 1.0);
             float dn = texture(uDep, vUv + off).r;
             if(dn < 1.0){ cnt++; sum += texture(uCol, vUv + off).rgb; float zn = lin(dn); zmin = min(zmin, zn); zmax = max(zmax, zn); }
           }
@@ -481,6 +481,9 @@
     try { canvas.addEventListener('webglcontextlost', () => { this._softSplats = false; this._softSplatsFail = true; }); } catch (_) {}
       // r172: динамическое разрешение в движении не ниже 85 % (было 75 % → «мыло»).
       this._renderScale = 1; this._dynRes = true; this._dynScaleMoving = 0.9; this._qualityMode = 'auto';
+      // r221: SSAA — суперсэмплинг в 2× по каждой оси (canvas 5120×2880 при окне 2560×1440),
+      // затем композит в кадровый буфер окна. Убирает «крапинку» 1-px точек, как в Lixel Studio.
+      this._ssaa = 1;
       this._streamCpuMaxPoints = 60000000;   // r172: CPU-копии только для небольших облаков; 120–590 млн — без копий
       this._denseFill = false; this._frameBox = false; // плотная заливка при приближении; чёрные рамки точек
       // Фотореалистичная цветокоррекция (тонмаппинг) — по умолчанию ВЫКЛ: убирает «пересвет/вымытость».
@@ -541,7 +544,7 @@
 
     _resize() {
       // r145: масштаб рендера (динамическое разрешение во время вращения) — 1 в покое.
-      const dpr = Math.min(window.devicePixelRatio || 1, 2) * (this._renderScale || 1);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2) * (this._renderScale || 1) * (this._ssaa || 1);
       const w = this.canvas.clientWidth || 800, h = this.canvas.clientHeight || 600;
       const dw = Math.max(1, Math.round(w * dpr)), dh = Math.max(1, Math.round(h * dpr));
       if (this.canvas.width !== dw) this.canvas.width = dw;
@@ -3187,6 +3190,10 @@
     qualityMode() { return this._qualityMode || 'auto'; }
     setRenderScale(s) { s = +s; if (!isFinite(s)) s = 1; this._renderScale = Math.max(0.85, Math.min(1, s)); this._resize(); this.render(); return this._renderScale; }
     getRenderScale() { return this._renderScale || 1; }
+    // r221: SSAA: 1 — обычный рендер в разрешении окна; 2 — рендер в 2× по каждой оси с 
+    // композитом на экран (точки и радиус EDL масштабируются автоматически).
+    setSSAA(n) { this._ssaa = (+n === 2) ? 2 : 1; try { this._resize(); } catch (e) {} this.render(); return this._ssaa; }
+    getSSAA() { return this._ssaa || 1; }
     // r145: «Как в Lixel» — яркость/насыщенность под эталон (brightness ×1.36, saturation ×1.29), резкость не размывается.
     setLixelLook(on) {
       if (on === false) { this.setBrightness(1); this.setGrade(false); return false; }
@@ -3267,7 +3274,7 @@
         const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, EDL_VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, EDL_FS)); gl.linkProgram(p);
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('EDL link: ' + gl.getProgramInfoLog(p));
         this._edlProg = p; this._edlU = {};
-        for (const k of ['uCol', 'uDep', 'uTexel', 'uNear', 'uFar', 'uStrength', 'uRadius', 'uSmooth', 'uSmoothY', 'uEdlTol', 'uMedianR', 'uHoleFill']) this._edlU[k] = gl.getUniformLocation(p, k);
+        for (const k of ['uCol', 'uDep', 'uTexel', 'uNear', 'uFar', 'uStrength', 'uRadius', 'uSmooth', 'uSmoothY', 'uEdlTol', 'uMedianR', 'uHoleFill', 'uHoleStep']) this._edlU[k] = gl.getUniformLocation(p, k);
         const aP = gl.getAttribLocation(p, 'aP');
         this._edlVao = gl.createVertexArray(); gl.bindVertexArray(this._edlVao);
         const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -3321,7 +3328,7 @@
       gl.uniform2f(this._edlU.uTexel, 1 / (this._edlW || 1), 1 / (this._edlH || 1));
       gl.uniform1f(this._edlU.uNear, near); gl.uniform1f(this._edlU.uFar, far);
       gl.uniform1f(this._edlU.uStrength, (doEdl && this._edl) ? (this._edlStrength || 1.0) : 0);
-      gl.uniform1f(this._edlU.uRadius, this._edlRadius || 1.4);
+      gl.uniform1f(this._edlU.uRadius, (this._edlRadius || 1.4) * (this._ssaa || 1));
       gl.uniform1f(this._edlU.uEdlTol, this._edlTol || 0.04);
       const _smK = (this._photoSmoothK != null) ? this._photoSmoothK : 0.55;
       const _smY = (doLuma && this._photoSmooth && this._photoSmoothYK != null) ? this._photoSmoothYK : 0;
@@ -3329,6 +3336,7 @@
       gl.uniform1f(this._edlU.uSmoothY, _smY);
       gl.uniform1f(this._edlU.uMedianR, (this._photoMedianR != null && this._photoMedianR > 1.5) ? 2.0 : 1.0);
     gl.uniform1f(this._edlU.uHoleFill, this._photoHoleFill ? 1.0 : 0.0);
+      gl.uniform1f(this._edlU.uHoleStep, (this._ssaa || 1));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST); gl.useProgram(this.prog); gl.activeTexture(gl.TEXTURE0);
     }
@@ -3545,7 +3553,7 @@
         // вблизи точки растут (attenuation), в движении чуть мельче. Ручной слайдер (fixedPx) главнее.
         const autoPx = isCloud && this._autoPointSize && !this._frameBox && !this._denseFill && !this._attenuate;
         const fixedPx = (!autoPx && isCloud && this._cloudDisplay) ? this._cloudDisplay.pointSize : null;
-        let baseSize = fixedPx || ((o.pointSize || 2.2) * psm);
+        let baseSize = fixedPx ? fixedPx * (this._ssaa || 1) : ((o.pointSize || 2.2) * psm);
         if (autoPx) {
           const vhA = (gl.canvas && gl.canvas.height) || 1080;
           const dprA = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2) * (this._renderScale || 1);

@@ -1,4 +1,4 @@
-/* BIM Twin — renderer v0.4 (Phase A: persistence + CRUD + uploads + backup). */
+﻿/* BIM Twin — renderer v0.4 (Phase A: persistence + CRUD + uploads + backup). */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -228,7 +228,11 @@
     // эффективный след точки ~2 px (в Lixel PointCloudDensity=5 делит базовый размер; на
     // референсах виден след 2–2.5 px, при 1 px картинка в 9 раз «крапчатее» их), EDL-радиус
     // 2.2 px (EdlOutline=2.2), относительный допуск 1%, мягкая обводка, все точки файла.
-    lixeledl: { label: 'Lixel Studio (EDL)', soft: false, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true }
+    // r221: 2× SSAA (canvas 5120×2880 на окне 2560×1440) + ACES-тон как у референсов «После»:
+    // «крапинка» падает в 4–8 раз, градиент/края растут на 16 %, цвет белых панелей/кирпича ближе
+    // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
+    lixeledl: { label: 'Lixel Studio (EDL, 2× SSAA)', soft: false, ssaa: 2, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.25, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 1.0, gradeExposure: 1.05, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true },
+    // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
   // тёмные кольца r177 (speckle 0.060 против 0.184), gradient 0.0565 попадает в диапазон эталона Lixel 0.03–0.08
@@ -249,6 +253,8 @@
     try {
       if (!viewer) return;
       if (viewer._softSplats !== pr.soft) { if (pr.soft) viewer.setSoftSplatsForce(true); else { viewer.setSoftSplatsForce(false); viewer._softSplats = false; } }
+      // r221: SSAA профиля (2 = рендер в 2× по каждой оси с аппаратным композитом на экран).
+      if (viewer.setSSAA) viewer.setSSAA(pr.ssaa != null ? pr.ssaa : 1);
       if (pr.fixedPx != null) {
         // r203 Lixel: фиксированный размер точки, без авто-размера и аттенюации.
         if (viewer.setAutoPointSize) viewer.setAutoPointSize(false);
@@ -261,8 +267,11 @@
       }
       if (viewer.setBrightness) viewer.setBrightness(pr.bright);
       if (viewer.setGrade) {
-        // r199: насыщенность как в эталоне (×0.88 для фото); без тонмаппинга/контраста, чтобы не «звенеть».
-        if (pr.saturation != null) viewer.setGrade({ on: true, exposure: 1, contrast: 1, saturation: pr.saturation, gamma: 1, tone: 0 });
+        // r220: насыщенность как в эталоне (×0.88 для фото); без тонмаппинга/контраста, чтобы не «звенеть».
+        // r221: для профилей с ACES-тоном (lixeledl) — полная цепочка exposure/contrast/saturation/gamma/tone.
+        if (pr.gradeTone != null || pr.gradeContrast != null || pr.gradeGamma != null || pr.gradeExposure != null) {
+          viewer.setGrade({ on: true, exposure: pr.gradeExposure != null ? pr.gradeExposure : 1, contrast: pr.gradeContrast != null ? pr.gradeContrast : 1, saturation: pr.saturation != null ? pr.saturation : 1, gamma: pr.gradeGamma != null ? pr.gradeGamma : 1, tone: pr.gradeTone != null ? pr.gradeTone : 0 });
+        } else if (pr.saturation != null) viewer.setGrade({ on: true, exposure: 1, contrast: 1, saturation: pr.saturation, gamma: 1, tone: 0 });
         else viewer.setGrade(false);
       }
       if (viewer.setAttenuate) viewer.setAttenuate(pr.attenuate);
@@ -337,7 +346,7 @@
       // r220: «Lixel Studio (EDL)» — целевой вид по референсам Lixel: 2 px, EDL-радиус 2.2,
       // все точки файла; выбран DEFAULT (измеренно ближе всего к «До/После» по крапинке/яркости).
       if (!grp.items.some(function (i) { return i && i.id === 'profileLixelEdl'; })) {
-        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio (EDL)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio: 2 px, EDL-радиус 2.2 (EdlOutline), все точки, яркость 1.05, насыщенность 1.0; DEFAULT' };
+        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio (EDL, 2× SSAA)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio: 2× суперсэмплинг, 2 px точки, EDL-радиус 2.2 (EdlOutline), все точки, ACES-тон; DEFAULT' };
         grp.items.push(lxe); if (C.byId) C.byId.profileLixelEdl = lxe; added = true;
       }
       if (added) {
@@ -3426,7 +3435,7 @@
         GI('git-compare', 'Совмещение сканов (ICP)', () => withBusy(gb, 'Совмещение (ICP)…', geomRegister)),
         GI('shapes', 'Lixel: очистить и заполнить (поверхность)', () => withBusy(gb, 'Lixel-поверхность…', geomMesh)),
         GI('scan-eye', 'Lixel: максимум (depth 12, 1 см)', () => withBusy(gb, 'Lixel-максимум…', () => geomMesh(true))),
-        GI('scan-eye', 'Lixel 3DGS: фотореалистичный вид', () => { try { if (API && API.openSplat) API.openSplat().then((r) => { if (r && r.ok === false) toast(r.message || '3DGS-вьюер не найден'); }).catch(() => toast('Не удалось открыть 3DGS')); else toast('3DGS доступен в десктоп-версии'); } catch (e) { toast('Не удалось открыть 3DGS'); } }),
+        GI('scan-eye', 'Lixel Studio 4.0: фотореалистичный 3DGS', () => { try { if (API && API.openSplat) API.openSplat().then((r) => { if (r && r.ok === false) toast(r.message || '3DGS-вьюер не найден'); }).catch(() => toast('Не удалось открыть 3DGS')); else toast('3DGS доступен в десктоп-версии'); } catch (e) { toast('Не удалось открыть 3DGS'); } }),
         { sep: true },
         GI('sparkles', 'Облако → 3DGS (настройки + тур)', () => openSplatConvertDialog()),
         GI('save', 'Сохранить 3DGS (.ply)', () => saveConvertedSplat()),
