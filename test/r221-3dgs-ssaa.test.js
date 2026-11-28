@@ -50,7 +50,7 @@ test('r221: applyProfileToViewer прокидывает SSAA и полную ц�
 });
 
 test('r221: пункт меню 3DGS «Lixel Studio 4.0» и окно больше по размеру', () => {
-  assert.match(APP, /'Lixel Studio 4\.0: 3DGS \(отдельное окно\)'/);
+  assert.match(APP, /'Lixel Studio 4\.0: фотореализм 3DGS \(окно 2560\)'/);
   assert.match(MAIN, /bim:openSplat/);
   assert.match(MAIN, /width: 2560, height: 1440, title: 'BIM Twin — Lixel Studio 4\.0: 3DGS \(фотореализм\)'/);
   assert.match(MAIN, /win\.maximize\(\)/);

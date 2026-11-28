@@ -107,7 +107,7 @@ ACES-тон 0.45 + экспозиция 1.20 + насыщенность 1.30 + *
 
 ## 5. Тесты и сборка
 
-- `node --test --test-concurrency=1` — 1979 тестов / 1975 pass / 0 fail / 4 skip
+- `node --test --test-concurrency=1` — 1978 тестов / 1974 pass / 0 fail / 4 skip
   (в т.ч. новые `test/r222-lixel-ideal.test.js` — 5 тестов на unsharp, профиль, IPC сплэтов,
   камеру вьюера, встроенные ассеты).
 - Пакет: `bim-twin-r222-full.zip`, SHA-256 — в `START-HERE-r222.txt`.
