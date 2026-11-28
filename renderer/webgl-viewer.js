@@ -369,9 +369,16 @@
         float dn = texture(uDep, vUv + off).r;
         if(dn >= 1.0) continue;
         float zn = lin(dn);
-        if(abs(zn - zs) > uEdlTol) sum += abs(log2(zs + 1e-3) - log2(zn + 1e-3));
+        // r220 (разбор Lixel lsRender.dll: EdlOutline=2.2 — это радиус выборки в px, а не сила):
+        // допуск EDL задаём ОТНОСИТЕЛЬНО глубины (1%), иначе на крупном плане наклонные и
+        // шероховатые поверхности сами дают контур — «чёрная обводка» на каждой неровности.
+        // Абсолютный uEdlTol (м) остаётся нижним порогом.
+        float edlTol = max(uEdlTol, zs * 0.01);
+        if(abs(zn - zs) > edlTol) sum += abs(log2(zs + 1e-3) - log2(zn + 1e-3));
       }
-      float shade = clamp(exp(-sum * uStrength * 20.0), 0.55, 1.0);
+      // r220: мягче, чем в r199 (было *20.0 и порог 0.55) — у Lixel Exp_scale фиксирован,
+      // тёмная обводка не превращается в «чёрные» контуры; для нашей шкалы 2.5/0.68.
+      float shade = clamp(exp(-sum * uStrength * 2.5), 0.68, 1.0);
       c *= shade;
     }
     frag = vec4(c, 1.0);
@@ -4894,6 +4901,8 @@
     // r202: 1 — один композитный проход, 2 — chroma-denoise дважды (сильнее, luma-медиана один раз).
     setPhotoSmoothPasses(n) { this._photoSmoothPasses = (+n >= 2) ? 2 : 1; this.render(); return this._photoSmoothPasses; }
     setEdlThreshold(t) { const v = +t; if (isFinite(v)) this._edlTol = Math.max(0.005, Math.min(0.5, v)); this.render(); return this._edlTol; }
+    // r220: радиус выборки EDL в пикселях — прямая аналогия EdlOutline в Lixel Studio (2.2 px).
+    setEdlRadius(px) { const v = +px; if (isFinite(v)) this._edlRadius = Math.max(0.5, Math.min(8, v)); this.render(); return this._edlRadius; }
     // r199: EDL как у Lixel (EdlOutline), но с порогом по глубине: контур только на реальных разрывах,
     // а не на каждой паре соседних точек. Сила 0.5–1.2, порог 0.03–0.05 м.
     setEdl(on, strength, tol) {

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 /*
  * r199/r201 — качество рендера облака «как в Lixel Studio».
  * Профиль «Фото (Lixel)» (DEFAULT): плоский энергосберегающий сплэт (alpha=1, без тёмных колец/пересвета)
@@ -61,8 +61,10 @@ test('r199: база 2.4 px (2.2–2.6), clamp 1.8…6, яркость 1.0, на
   assert.ok(p.num('densityBoost') >= 1.2, 'перекрытие сплэтов для сплошной поверхности');
 });
 
-test('r199: DEFAULT — «Фото (Lixel)»; «Классический (r177)» сохранён выбираемым', () => {
-  assert.match(APP, /const DEFAULT_RENDER_PROFILE = 'lixel';/);
+test('r199: DEFAULT — целевой вид Lixel (r220: «Lixel Studio (EDL)»); «Классический (r177)» сохранён выбираемым', () => {
+  // r220: DEFAULT переведён на «Lixel Studio (EDL)» — измеренно ближе к референсам Lixel
+  // Studio; 1-px профиль «Lixel cloud (1 px + EDL)» и «Фото (Lixel)» остаются выбираемыми.
+  assert.match(APP, /const DEFAULT_RENDER_PROFILE = 'lixeledl';/);
   assert.match(APP, /return DEFAULT_RENDER_PROFILE;/);
   assert.match(APP, /getItem\('bim\.uiProfileRev'\) !== '199'[\s\S]{0,400}setItem\('bim\.render\.profile', 'photo'\)/);
   assert.match(APP, /classic: \{ label: 'Классический \(r177\)', soft: true, autoBase: 3\.4, cap: 5\.0, bright: 1\.1, attenuate: false, density: 'classic', budget: 300000000 \}/);
@@ -112,8 +114,11 @@ test('r199: аттенюация по локальному шагу + clamp 1.8�
 test('r201: chroma-only denoise включён в фото; EDL и soft-alpha — опции, отклонены замерами', () => {
   assert.match(VW, /setPhotoSmooth\(on\)/);
   assert.match(VW, /setEdl\(on, strength, tol\)/);
-  assert.match(VW, /if\(abs\(zn - zs\) > uEdlTol\) sum \+=/);
-  assert.match(VW, /float shade = clamp\(exp\(-sum \* uStrength \* 20\.0\), 0\.55, 1\.0\);/);
+  // r220: допуск EDL стал относительным (1% глубины) с абсолютным порогом-полом,
+  // обводка мягче (2.5/0.68) — как у Lixel EdlOutline, без «чёрных» контуров на рельефе.
+  assert.match(VW, /float edlTol = max\(uEdlTol, zs \* 0\.01\);/);
+  assert.match(VW, /if\(abs\(zn - zs\) > edlTol\) sum \+=/);
+  assert.match(VW, /float shade = clamp\(exp\(-sum \* uStrength \* 2\.5\), 0\.68, 1\.0\);/);
   assert.match(APP, /setPhotoSmooth\(!!pr\.photoSmooth\)/);
   assert.match(APP, /setPhotoSmoothStrength\(pr\.smoothK/);
   assert.match(APP, /setEdl\(!!pr\.edl, pr\.edlStrength/);
@@ -164,7 +169,7 @@ test('r202: профиль «Максимум качества» — все 594M
   assert.match(APP, /if \(prof === 'quality'\) return 594110150;/);
   assert.match(APP, /profileQuality/);
   assert.match(APP, /ВНИМАНИЕ: все ~594 млн точек/);
-  assert.match(APP, /const DEFAULT_RENDER_PROFILE = 'lixel';/);
+  assert.match(APP, /const DEFAULT_RENDER_PROFILE = 'lixeledl';/);
 });
 
 test('r202: медиана 5×5, два прохода chroma-denoise и второй FBO зарегистрированы', () => {

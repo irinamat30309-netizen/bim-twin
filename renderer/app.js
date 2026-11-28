@@ -223,12 +223,19 @@
     // все точки файла (594M), насыщенность 1.0. «Жирные» 2.4–6 px были причиной нечёткости.
     lixel: { label: 'Lixel (точка 2 px, все точки)', soft: false, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.0, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: false, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, holeFill: true },
     // r218: как облако в Lixel Studio — 1 px, EDL-контуры, все точки. Для сравнения «наш рендер vs их данные».
-    lixel1: { label: 'Lixel cloud (1 px + EDL)', soft: false, fixedPx: 1.0, autoBase: 1.0, cap: 1.0, minPx: 1.0, maxPx: 1.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: true, edlStrength: 1.0, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, holeFill: true }
+    lixel1: { label: 'Lixel cloud (1 px + EDL)', soft: false, fixedPx: 1.0, autoBase: 1.0, cap: 1.0, minPx: 1.0, maxPx: 1.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, holeFill: true },
+    // r220: «Lixel Studio (EDL)» — измеренный вид Lixel Studio по 7 референсам «До/После»:
+    // эффективный след точки ~2 px (в Lixel PointCloudDensity=5 делит базовый размер; на
+    // референсах виден след 2–2.5 px, при 1 px картинка в 9 раз «крапчатее» их), EDL-радиус
+    // 2.2 px (EdlOutline=2.2), относительный допуск 1%, мягкая обводка, все точки файла.
+    lixeledl: { label: 'Lixel Studio (EDL)', soft: false, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true }
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
   // тёмные кольца r177 (speckle 0.060 против 0.184), gradient 0.0565 попадает в диапазон эталона Lixel 0.03–0.08
   // (у classic 0.122 — «звонче» эталона), brightness/clipped ближе к эталону. Classic остаётся выбираемым.
-  const DEFAULT_RENDER_PROFILE = 'lixel';
+  // r220: DEFAULT — «Lixel Studio (EDL)»: измеренно ближе всего к референсам Lixel Studio
+  // (стихает «крапинка» 1-px рендера; 1 px остаётся отдельным профилем «Lixel cloud (1 px + EDL)»).
+  const DEFAULT_RENDER_PROFILE = 'lixeledl';
   function renderProfile() {
     try { const ov = API && API.renderProfileOverride; if (ov && RENDER_PROFILES[ov]) return ov; } catch (e) {}
     try {
@@ -274,8 +281,11 @@
       // EDL управляется профилем только если он его явно задаёт; ручной EDL пользователя не сбрасываем,
       // но при уходе с фото-профиля, включившего EDL, выключаем его обратно.
       if (viewer.setEdl) {
-        if (pr.edl !== undefined) viewer.setEdl(!!pr.edl, pr.edlStrength != null ? pr.edlStrength : 0.8, pr.edlTol != null ? pr.edlTol : 0.04);
-        else if (window.__bimProfileEdlOn) viewer.setEdl(false);
+        if (pr.edl !== undefined) {
+          viewer.setEdl(!!pr.edl, pr.edlStrength != null ? pr.edlStrength : 0.8, pr.edlTol != null ? pr.edlTol : 0.04);
+          // r220: радиус EDL — прямая аналогия EdlOutline из Lixel Studio (2.2 px)
+          if (viewer.setEdlRadius) viewer.setEdlRadius(pr.edlRadius != null ? pr.edlRadius : 1.4);
+        } else if (window.__bimProfileEdlOn) viewer.setEdl(false);
       }
       window.__bimProfileEdlOn = !!pr.edl;
       if (viewer.setNearDensity) viewer.setNearDensity(!!pr.nearDensity);
@@ -317,6 +327,18 @@
       if (!grp.items.some(function (i) { return i && i.id === 'profileLixel'; })) {
         const lx = { id: 'profileLixel', ico: 'scan-eye', label: 'Lixel (точка 2 px)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixel'], tip: 'Как Lixel Studio: фиксированные 2 px, все 594M точек, без аттенюации; saturation 1.0, hole fill' };
         grp.items.push(lx); if (C.byId) C.byId.profileLixel = lx; added = true;
+      }
+      // r220: «Lixel cloud (1 px + EDL)» — профиль как облако в Lixel Studio для честного сравнения
+      // «наш рендер vs их данные»: 1 px, EDL-контуры, все точки файла, без аттенюации; saturation 1.0.
+      if (!grp.items.some(function (i) { return i && i.id === 'profileLixel1'; })) {
+        const lx1 = { id: 'profileLixel1', ico: 'scan-eye', label: 'Lixel cloud (1 px + EDL)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixel1'], tip: 'Как облако в Lixel Studio: фиксированные 1 px + EDL-контуры, все точки файла (594M), без аттенюации; saturation 1.0, hole fill' };
+        grp.items.push(lx1); if (C.byId) C.byId.profileLixel1 = lx1; added = true;
+      }
+      // r220: «Lixel Studio (EDL)» — целевой вид по референсам Lixel: 2 px, EDL-радиус 2.2,
+      // все точки файла; выбран DEFAULT (измеренно ближе всего к «До/После» по крапинке/яркости).
+      if (!grp.items.some(function (i) { return i && i.id === 'profileLixelEdl'; })) {
+        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio (EDL)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio: 2 px, EDL-радиус 2.2 (EdlOutline), все точки, яркость 1.05, насыщенность 1.0; DEFAULT' };
+        grp.items.push(lxe); if (C.byId) C.byId.profileLixelEdl = lxe; added = true;
       }
       if (added) {
         const rib = window.__lxRibbon;
@@ -362,6 +384,10 @@
       // r199: «Фото» — база 2.4 px и собственный clamp 1.8…6 px (setPhotoClamp), без classic-потолка 2.5.
       if (prof === 'photo' || prof === 'quality') { viewer.setPointBasePx(2.4); viewer.setMaxPointPx(5.0); return; }
       if (prof === 'lixel') { viewer.setCloudPointSize(2); viewer.setMaxPointPx(2); return; }
+      // r220: Lixel cloud (1 px + EDL) — фиксированные 1 px, без auto-размера; назначаем ДО общего clamp.
+      if (prof === 'lixel1') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }
+      // r220: Lixel Studio (EDL) — измеренный эффективный след точки Lixel ~2 px.
+      if (prof === 'lixeledl') { viewer.setCloudPointSize(2); viewer.setMaxPointPx(2); return; }
       if (prof === 'classic') { viewer.setMaxPointPx(2.5); return; }
       if (prof === 'max') { viewer.setMaxPointPx(4.5); return; }
       const d = densityMode();
@@ -383,6 +409,8 @@
     if (prof === 'photo') return 380000000;   // r199: 450M дал <35 FPS на чистом замере e2e (25.7); 380M — компромисс lead
     if (prof === 'quality') return 594110150; // r202: все точки файла (594M), только по явному выбору профиля
     if (prof === 'lixel') return 594110150;   // r203: Lixel-режим — все точки файла, 2 px
+    if (prof === 'lixel1') return 594110150;  // r220: иначе профиль падал в VRAM-бюджет (~229M) и картинка была вдвое реже
+    if (prof === 'lixeledl') return 594110150; // r220: как облако Lixel Studio — все точки файла
     if (prof === 'classic') return 300000000;
     if (prof === 'max') { try { const b = gpuBudgetPoints(0.80); if (b > 0) return Math.min(b, 2000000000); } catch (e) {} }
     if (prof === 'balanced') { try { const b = gpuBudgetPoints(0.53); if (b > 0) return Math.min(b, 2000000000); } catch (e) {} }
@@ -6253,6 +6281,13 @@
       if (localStorage.getItem('bim.uiProfileRev') !== '203') {
         try { localStorage.setItem('bim.render.profile', 'lixel'); } catch (e) {}
         localStorage.setItem('bim.uiProfileRev', '203');
+      }
+      // r220: новый DEFAULT — «Lixel Studio (EDL)»; разовая миграция с прошлого DEFAULT «lixel»
+      // (если человек явно не выбрал classic/photo/quality/max/balanced — их не трогаем).
+      if (localStorage.getItem('bim.uiProfileRev') !== '220') {
+        let _rp2 = ''; try { _rp2 = localStorage.getItem('bim.render.profile') || ''; } catch (e) {}
+        if (!_rp2 || _rp2 === 'lixel' || _rp2 === 'lixel1') { try { localStorage.setItem('bim.render.profile', 'lixeledl'); } catch (e) {} }
+        localStorage.setItem('bim.uiProfileRev', '220');
       }
     } catch (e) {}
     try {
