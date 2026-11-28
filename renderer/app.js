@@ -221,7 +221,9 @@
     quality: { label: 'Максимум качества (все точки)', soft: true, softFlat: true, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, autoBase: 2.4, cap: 6.0, bright: 1.0, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.45, minPx: 2.0, maxPx: 6.0, nearDensity: true, saturation: 0.82 },
     // r203: Lixel-режим — как в Lixel Studio: маленькая фиксированная точка (2 px), без аттенюации,
     // все точки файла (594M), насыщенность 1.0. «Жирные» 2.4–6 px были причиной нечёткости.
-    lixel: { label: 'Lixel (точка 2 px, все точки)', soft: false, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.0, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: false, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, holeFill: true }
+    lixel: { label: 'Lixel (точка 2 px, все точки)', soft: false, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.0, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: false, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, holeFill: true },
+    // r218: как облако в Lixel Studio — 1 px, EDL-контуры, все точки. Для сравнения «наш рендер vs их данные».
+    lixel1: { label: 'Lixel cloud (1 px + EDL)', soft: false, fixedPx: 1.0, autoBase: 1.0, cap: 1.0, minPx: 1.0, maxPx: 1.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.0, edl: true, edlStrength: 1.0, photoSmooth: true, smoothK: 1.0, smoothYK: 0.7, medianR: 2, smoothPasses: 2, holeFill: true }
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
   // тёмные кольца r177 (speckle 0.060 против 0.184), gradient 0.0565 попадает в диапазон эталона Lixel 0.03–0.08
