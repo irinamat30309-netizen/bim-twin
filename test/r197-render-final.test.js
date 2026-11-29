@@ -15,9 +15,9 @@ test('r197: pointSize 1.0 для крупных облаков, attenuation 1.5�
   assert.match(V, /var pointSize = n > 1500000 \? 1\.0/);
   assert.match(V, /var ptMax = n > 1500000 \? 4\.0/);
   assert.match(V, /this\._autoPointBasePx = 2\.3; this\._ptMaxCap = 4\.0/);
-  assert.match(V, /setPointBasePx\(px\)[^}]*Math\.max\(1\.5, Math\.min\(4\.0, v\)\)/);
+  assert.match(V, /setPointBasePx\(px\)[^}]*Math\.max\(1\.0, Math\.min\(4\.0, v\)\)/);
   assert.match(V, /setMaxPointPx\(px\)[^}]*Math\.max\(1\.5, Math\.min\(5\.0, v\)\)/);
-  assert.match(V, /const auto = Math\.max\(1\.5, Math\.min\(4\.0, hCss \/ 1200 \* \(this\._autoPointBasePx \|\| 2\.3\)\)/);
+  assert.match(V, /const auto = Math\.max\(1\.0, Math\.min\(4\.0, hCss \/ 1200 \* \(this\._autoPointBasePx \|\| 2\.3\)\)/);
   assert.match(V, /uPtMin, isCloud \? \(this\._interacting \? 2\.0 : Math\.max\(2\.2/);
   assert.match(V, /Math\.min\(o\._ptMax \|\| 6\.0, this\._ptMaxCap \|\| 6\.0\)/);
 });

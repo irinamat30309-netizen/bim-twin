@@ -14,11 +14,11 @@ const CSS = read('renderer/ui/design-r192.css');
 
 test('r195: default — hard-точки, 2.8 px, клэмп 2–3, нейтральный тон 1.0', () => {
   assert.match(SRC, /this\._autoPointBasePx = 2\.3; this\._ptMaxCap = 4\.0; this\._softSplats = false/);
-  assert.match(SRC, /const auto = Math\.max\(1\.5, Math\.min\(4\.0, hCss \/ 1200 \* \(this\._autoPointBasePx \|\| 2\.3\)\)\)/);
+  assert.match(SRC, /const auto = Math\.max\(1\.0, Math\.min\(4\.0, hCss \/ 1200 \* \(this\._autoPointBasePx \|\| 2\.3\)\)\)/);
   assert.match(SRC, /Math\.max\(2\.0, autoH \* \(this\._motionSizeScale \|\| 0\.9\)\)/);
   assert.match(SRC, /this\._ptBright = 1\.0;/);
   assert.match(SRC, /this\._grade = \{ on: false, exposure: 1\.0, contrast: 1\.0, saturation: 1\.0, gamma: 1\.0, tone: 0\.0 \};/);
-  assert.match(APP, /viewer\.setPointBasePx\(2\.3\)/);
+  assert.match(APP, /viewer\.setPointBasePx\(pr\.autoBase\)/);
   assert.match(APP, /viewer\.setBrightness\(1\.0\); viewer\.setGrade\(false\)/);
 });
 
