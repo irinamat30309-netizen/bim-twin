@@ -12,7 +12,7 @@ const APP = read('renderer/app.js');
 
 test('r227: профиль по умолчанию без EDL-обводки, адаптивная точка, резче', () => {
   assert.ok(APP.includes("lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)'"), 'метка профиля');
-  assert.ok(APP.includes('autoBase: 1.0, cap: 3.0'), 'база точки 1 px');
+  assert.ok(APP.includes('autoBase: 1.0, cap: 2.0'), 'база точки 1 px (cap 2 px)');
   assert.ok(APP.includes('attenuate: true'), 'адаптивный размер от шага включён');
   assert.ok(APP.includes('sharpen: 0.75'), 'резкость 0.75');
   assert.ok(APP.includes('edl: false'), 'EDL выключен (нет чёрной обводки)');

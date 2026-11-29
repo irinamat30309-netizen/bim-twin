@@ -1,0 +1,11 @@
+BIM Twin r228 — точка 1 px (потолок 2 px): мелко и чётко
+=========================================================
+
+1) Размер точки: база 1 px, вблизи максимум 2 px (было 3+), densityBoost 1.0 (без перекрытия),
+   жёсткий потолок 3 CSS px на крупном плане — точки больше не выглядят «жирными».
+2) Сохранено из r227: нет чёрной обводки (EDL off, unsharp без ореолов, деспекл),
+   адаптивный hole-fill, резкость 0.75.
+3) Скриншоты: screenshots/r228-small-points (montage-pointsize-before-after,
+   montage-close5-before-after, r228-macro10/close5/close2/close20/dvor/dvorMacro).
+
+ЗАПУСК: «ЗАПУСТИТЬ-BIM-Twin.bat» — профиль по умолчанию «Lixel Studio 4.0 (2x SSAA, ACES)».

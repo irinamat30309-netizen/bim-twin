@@ -233,7 +233,7 @@
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
     // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
     // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', soft: false, ssaa: 2, autoBase: 1.0, cap: 3.0, bright: 1.05, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.35, nearDensity: true, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.75, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.85, smoothYK: 0.25, medianR: 1, smoothPasses: 2, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', soft: false, ssaa: 2, autoBase: 1.0, cap: 2.0, bright: 1.05, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.0, nearDensity: true, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.75, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.85, smoothYK: 0.25, medianR: 1, smoothPasses: 2, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -400,7 +400,7 @@
       if (prof === 'lixel1') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }
       // r225: Lixel Studio (EDL) — точка 1 px (по замечанию заказчика «размер точек 2 → 1»).
       // r227: адаптивный размер от локального шага (1 px база, до 3 px вблизи) без EDL-обводки.
-      if (prof === 'lixeledl') { if (viewer.setAutoPointSize) viewer.setAutoPointSize(true); if (viewer.setPointBasePx) viewer.setPointBasePx(1.0); if (viewer.setMaxPointPx) viewer.setMaxPointPx(3.0); return; }
+      if (prof === 'lixeledl') { if (viewer.setAutoPointSize) viewer.setAutoPointSize(true); if (viewer.setPointBasePx) viewer.setPointBasePx(1.0); if (viewer.setMaxPointPx) viewer.setMaxPointPx(2.0); return; }
       if (prof === 'classic') { viewer.setMaxPointPx(2.5); return; }
       if (prof === 'max') { viewer.setMaxPointPx(4.5); return; }
       const d = densityMode();

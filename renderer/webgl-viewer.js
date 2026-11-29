@@ -3623,7 +3623,8 @@
         // шагу этого места (поле o._rad), а без него — по среднему шагу облака; потолок зависит от высоты окна, а не от числа точек.
         let radOn = 0;
         if (isCloud && atten && !fixedPx && !this._frameBox) {
-          const closeCap = Math.max(24, Math.round(vh * 0.05));
+          // r228: потолок «вблизи» не даёт точкам раздуваться в блобы — максимум 3 CSS px (6 px при SSAA 2x)
+          const closeCap = Math.max(6, Math.min(12, Math.round(vh * 0.02)));
           const rf = (o._rad && o._rad.codes && o._radVbo && o._rad.codes.length === o.count) ? o._rad : (o._segs && o._radSegReady && o._radModel && this._radSegsOn !== false ? o._radModel : null);
           if (rf) {
             radOn = 1;
@@ -3631,7 +3632,7 @@
             gl.uniform1f(this.u.uRadMin, rf.sMin); gl.uniform1f(this.u.uRadLog, Math.log2(rf.sMax / rf.sMin));
           }
           gl.uniform1f(this.u.uPtMin, Math.max(1.0, baseSize * 0.8 * Math.min(compI, 1.6)));
-          gl.uniform1f(this.u.uPtMax, Math.max(Math.min(o._ptMax || 8.0, this._ptMaxCap || 8.0) * psm * (this._denseFill ? 9.0 : 1.0), closeCap));
+          gl.uniform1f(this.u.uPtMax, Math.min(Math.max(Math.min(o._ptMax || 8.0, this._ptMaxCap || 8.0) * psm * (this._denseFill ? 9.0 : 1.0), closeCap), (this._ssaa || 1) * 3.0));
         }
         gl.uniform1f(this.u.uRadOn, radOn);
         // r199 «Фото (Lixel)»: экранная компенсация плотности. База — 2.4 px при 1080p (не 1 px),
