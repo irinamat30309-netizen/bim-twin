@@ -61,7 +61,7 @@ test('spacingField: нечисловые точки и малые облака �
 test('окно просмотра: шейдер читает локальный шаг (aRad), потолок размера точки вблизи не зависит от числа точек', () => {
   const V = fs.readFileSync(R('renderer', 'webgl-viewer.js'), 'utf8'), H = fs.readFileSync(R('renderer', 'index.html'), 'utf8');
   assert.ok(V.includes('in float aRad;') && V.includes('exp2(aRad * uRadLog)'), 'атрибут aRad в вершинном шейдере');
-  assert.ok(V.includes('const closeCap = Math.max(24, Math.round(vh * 0.05))'), 'потолок размера вблизи по высоте окна');
+  assert.ok(V.includes('const closeCap = Math.max(6, Math.min(12, Math.round(vh * 0.02)))'), 'потолок размера вблизи по высоте окна');
   assert.ok(V.includes('_startSpacingField(o)') && V.includes('_applySpacingField(o, f)'), 'фоновый расчёт и загрузка поля шага');
   assert.ok(V.includes('o._rad.codes.length === o.count'), 'поле шага используется только для того же числа точек');
   assert.ok(V.includes('this._denseFill ? 9.0 :'), 'прежние режимы (плотная заливка) сохранены');

@@ -233,7 +233,7 @@
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
     // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
     // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', soft: false, ssaa: 2, autoBase: 1.0, cap: 2.0, bright: 1.05, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.0, nearDensity: true, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.75, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.85, smoothYK: 0.25, medianR: 1, smoothPasses: 2, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', soft: true, ssaa: 2, autoBase: 1.0, cap: 3.0, bright: 1.05, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.15, nearDensity: true, saturation: 1.33, gradeTone: 0.45, gradeContrast: 1.03, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.80, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.85, smoothYK: 0.25, medianR: 1, smoothPasses: 2, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -280,6 +280,8 @@
       // r199: панельный pointSize=1 не должен перебивать autoBase профиля — авто-режим всегда с null.
       if (pr.fixedPx == null) { try { if (viewer._cloudDisplay) viewer._cloudDisplay.pointSize = null; } catch (e) {} }
       // r199: фото-режим — плоский сплэт, размерный clamp 1.8…6 px, приоритет ближних кирпичей в движении.
+      // r229: жесткие точки (без мягких круглых сплэтов) для профилей без soft — иначе «мыло»
+      if (viewer.setProfileSoft) viewer.setProfileSoft(!!pr.soft);
       if (viewer.setSoftFlat) viewer.setSoftFlat(!!pr.softFlat);
       if (viewer.setSoftAlpha) viewer.setSoftAlpha(!!pr.softAlpha);
       if (viewer.setPhotoSmooth) viewer.setPhotoSmooth(!!pr.photoSmooth);

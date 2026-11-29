@@ -3375,7 +3375,7 @@
     gl.uniform1f(this._edlU.uHoleFill, this._photoHoleFill ? 1.0 : 0.0);
       // r227: шаг заполнения дыр масштабируется под текущий размер точки — на крупном плане
       // (точки 3-10 px) закрываются чёрные «проколы»/зазоры на поверхности, на общем виде — как раньше.
-      const holePt = Math.max(1, Math.min(4, Math.round((this._lastCloudPtPx || 1) * 0.8)));
+      const holePt = Math.max(2, Math.min(4, Math.round((this._lastCloudPtPx || 1) * 1.2) + 1));
       gl.uniform1f(this._edlU.uHoleStep, (this._ssaa || 1) * holePt);
       gl.uniform1f(this._edlU.uSharpen, (this._photoSharpen != null ? this._photoSharpen : 0));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -3567,7 +3567,8 @@
         // fragment-discard; круглые сплэты только для маркеров/выбора и фото-режима.
         const roundPt = (!(o._isStation || o._isSel)) ? 1 : ((o._isStation || o._isSel) ? 1 : ((this._roundPoints && !this._frameBox) ? 1 : 0));
         gl.uniform1f(this.u.uRound, roundPt); gl.uniform1f(this.u.uAmbient, 1);
-        const softOn = !(o._isStation || o._isSel) && this._softSplats !== false && !this._softSplatsFail && (this._softForce || (o.count || 0) <= (this._softSplatsLimit || 150000000));
+        // r229: профиль может требовать ЖЁСТКИЕ точки (без мягких круглых сплэтов = без «мыла»)
+        const softOn = !(o._isStation || o._isSel) && this._profileSoft !== false && this._softSplats !== false && !this._softSplatsFail && (this._softForce || (o.count || 0) <= (this._softSplatsLimit || 150000000));
         // r199: flat-сплэт пишет alpha=1 — блендинг не нужен (и стоит fill-rate на 450M); depth test достаточно.
         // Classic r195 с мягкой кромкой по-прежнему рисуется с блендингом.
         const flatPt = !!(this._softFlat && !(o._isStation || o._isSel));
@@ -3632,7 +3633,7 @@
             gl.uniform1f(this.u.uRadMin, rf.sMin); gl.uniform1f(this.u.uRadLog, Math.log2(rf.sMax / rf.sMin));
           }
           gl.uniform1f(this.u.uPtMin, Math.max(1.0, baseSize * 0.8 * Math.min(compI, 1.6)));
-          gl.uniform1f(this.u.uPtMax, Math.min(Math.max(Math.min(o._ptMax || 8.0, this._ptMaxCap || 8.0) * psm * (this._denseFill ? 9.0 : 1.0), closeCap), (this._ssaa || 1) * 3.0));
+          gl.uniform1f(this.u.uPtMax, Math.min(Math.max(Math.min(o._ptMax || 8.0, this._ptMaxCap || 8.0) * psm * (this._denseFill ? 9.0 : 1.0), closeCap), (this._ssaa || 1) * 4.0));
         }
         gl.uniform1f(this.u.uRadOn, radOn);
         // r199 «Фото (Lixel)»: экранная компенсация плотности. База — 2.4 px при 1080p (не 1 px),
@@ -4925,6 +4926,7 @@
       this.render();
       return true;
     }
+    setProfileSoft(on) { this._profileSoft = !!on; this.render(); return this._profileSoft; }
     setSoftSplatsForce(on) { this._softForce = !!on; if (on) { this._softSplatsFail = false; this._softSplats = true; } this.render(); return this._softForce; }
     softSplatsState() { return { soft: !!this._softSplats, force: !!this._softForce, fail: !!this._softSplatsFail, limit: this._softSplatsLimit || 0 }; }
     // r199 «Фото (Lixel)»: плоский энергосберегающий сплэт (без двойного затемнения кромки) — отдельный режим,
