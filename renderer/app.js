@@ -231,7 +231,7 @@
     // r221: 2× SSAA (canvas 5120×2880 на окне 2560×1440) + ACES-тон как у референсов «После»:
     // «крапинка» падает в 4–8 раз, градиент/края растут на 16 %, цвет белых панелей/кирпича ближе
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, EDL, ACES)', soft: false, ssaa: 2, fixedPx: 2.0, autoBase: 2.0, cap: 2.0, minPx: 2.0, maxPx: 2.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.55, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, EDL, ACES)', soft: false, ssaa: 2, fixedPx: 1.0, autoBase: 1.0, cap: 1.0, minPx: 1.0, maxPx: 1.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.55, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -396,8 +396,8 @@
       if (prof === 'lixel') { viewer.setCloudPointSize(2); viewer.setMaxPointPx(2); return; }
       // r220: Lixel cloud (1 px + EDL) — фиксированные 1 px, без auto-размера; назначаем ДО общего clamp.
       if (prof === 'lixel1') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }
-      // r220: Lixel Studio (EDL) — измеренный эффективный след точки Lixel ~2 px.
-      if (prof === 'lixeledl') { viewer.setCloudPointSize(2); viewer.setMaxPointPx(2); return; }
+      // r225: Lixel Studio (EDL) — точка 1 px (по замечанию заказчика «размер точек 2 → 1»).
+      if (prof === 'lixeledl') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }
       if (prof === 'classic') { viewer.setMaxPointPx(2.5); return; }
       if (prof === 'max') { viewer.setMaxPointPx(4.5); return; }
       const d = densityMode();
@@ -6821,6 +6821,73 @@
     if (v.act === opts[0]) { const r = await API.exportSync(); if (r && r.ok) toast('Выгружено: ' + r.path); }
     else { const r = await API.importSync(true); if (r && r.ok) { await loadData(); await loadTeam(); current = null; selEl = null; renderTree(); if (DB.rooms.length) openRoom(DB.rooms[0].id); else renderTab(); toast('Импортировано и объединено'); } }
   }
+
+  /* r225: перетаскивание файла из Проводника в окно — сразу открываем облако/модель. */
+  const DROP_OPEN_RE = /\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|glb|gltf|obj|stl)$/i;
+  function dropFilePath(file) {
+    try { return (API && typeof API.getPathForFile === 'function') ? (API.getPathForFile(file) || '') : ((file && file.path) || ''); } catch (_) { return ''; }
+  }
+  function dropOpenPaths(dt) {
+    const out = [];
+    try {
+      const list = (dt && dt.files) || [];
+      for (let i = 0; i < list.length; i++) { const p = dropFilePath(list[i]); if (p) out.push(p); }
+    } catch (_) {}
+    if (!out.length) {
+      // Проводник Windows дополнительно кладёт text/uri-list (file:///C:/...): запасной путь,
+      // если Electron не отдал путь файла.
+      try {
+        const raw = String((dt.getData('text/uri-list') || dt.getData('text/plain') || '')).trim();
+        const lines = raw ? raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+        for (const line of lines) {
+          if (/^file:\/\//i.test(line)) {
+            const u = new URL(line);
+            let p = decodeURIComponent(u.pathname || '');
+            if (/^\/[a-zA-Z]:/.test(p)) p = p.slice(1);
+            out.push(p.replace(/\//g, '\\'));
+            break;
+          }
+          if (/^[a-zA-Z]:[\\/]/.test(line)) { out.push(line); break; }
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+  let dropHintEl = null;
+  function showDropHint(on) {
+    if (!dropHintEl) {
+      dropHintEl = document.createElement('div');
+      dropHintEl.id = 'bimDropHint';
+      dropHintEl.style.cssText = 'position:fixed;inset:0;z-index:99998;display:none;align-items:center;justify-content:center;text-align:center;padding:40px;box-sizing:border-box;background:rgba(8,12,18,.62);border:3px dashed #5aa9ff;color:#eaf4ff;font:600 22px/1.45 "Segoe UI",system-ui,sans-serif;white-space:pre-line;pointer-events:none;';
+      dropHintEl.textContent = 'Отпустите файл — открою его в приложении\nLAS · LAZ · PLY · E57 · PCD · PTX · XYZ · GLB · OBJ · STL';
+      document.body.appendChild(dropHintEl);
+    }
+    dropHintEl.style.display = on ? 'flex' : 'none';
+  }
+  document.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer) return;
+    let types = []; try { types = Array.prototype.slice.call(e.dataTransfer.types || []); } catch (_) {}
+    if (types.indexOf('Files') < 0) return;
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'copy'; } catch (_) {}
+    showDropHint(true);
+  }, true);
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) showDropHint(false); }, true);
+  document.addEventListener('drop', (e) => {
+    showDropHint(false);
+    if (!e.dataTransfer) return;
+    const paths = dropOpenPaths(e.dataTransfer);
+    const p = paths.filter((x) => DROP_OPEN_RE.test(x))[0];
+    if (!p) return;
+    e.preventDefault(); e.stopPropagation();
+    const name = String(p).split(/[\\/]/).pop();
+    toast('Открываю ' + name + '…');
+    (async () => {
+      try { if (API && typeof API.grantDroppedPath === 'function') await API.grantDroppedPath(p); } catch (_) {}
+      const ok = await window.__bimOpenCloudPath(p, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
+      if (!ok) toast('Не удалось открыть ' + name);
+    })().catch((err) => { console.warn('drop-open', err); toast('Ошибка открытия файла'); });
+  }, true);
 
   window.addEventListener('DOMContentLoaded', init);
 })();

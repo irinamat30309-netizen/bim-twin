@@ -307,6 +307,9 @@ contextBridge.exposeInMainWorld('bimAPI', {
   refineScan: (payload) => inv('bim:refineScan', payload),
   // Ревизия 55: файл, переданный при запуске приложения (аргумент командной строки, «Открыть с помощью», ярлык)
   takePendingOpen: () => inv('bim:takePendingOpen'),
+  // r225: облако, брошенное в окно со стартовой страницы
+  setDropPendingOpen: (p) => inv('bim:setDropPendingOpen', p),
+  grantDroppedPath: (p) => inv('bim:grantDroppedPath', p),
   // r173: override бюджета точек для стенда (BIM_RENDER_BUDGET=80000000/200000000/300000000/600000000)
   renderProfileOverride: process.env.BIM_RENDER_PROFILE || '',
   renderBudgetOverride: (() => { try { const v = Number(process.env.BIM_RENDER_BUDGET); return Number.isFinite(v) && v >= 10000000 ? v : 0; } catch (e) { return 0; } })(),

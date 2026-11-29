@@ -1584,6 +1584,34 @@ function registerIpc() {
     } catch (_) {}
     return p;
   });
+  // r225: файл, перетащенный из Проводника на окно приложения (стартовая страница, где ещё нет
+  // рабочей области) — окно само перейдёт в проект и откроет его (для рабочей области см. app.js).
+  ipcMain.handle('bim:setDropPendingOpen', (event, p) => {
+    try {
+      const abs = String(p || '');
+      if (!abs || !/\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb)$/i.test(abs)) return { ok: false, error: 'unsupported' };
+      if (!fs.existsSync(abs)) return { ok: false, error: 'missing' };
+      pendingOpen = path.resolve(abs);
+      preloadedCloudHead = null;
+      try {
+        const sender = event && event.sender;
+        if (sender && typeof fileGrants.grantExistingFile === 'function') fileGrants.grantExistingFile(sender.id, pendingOpen, { read: true });
+      } catch (_) {}
+      return { ok: true, path: pendingOpen, name: path.basename(pendingOpen) };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
+  // r225: разрешаем чтение файла, брошенного прямо в окно (Проводник/uri-list) — без диалога,
+  // но только для облачных/3D-расширений и только существующих файлов этого же окна.
+  ipcMain.handle('bim:grantDroppedPath', (event, p) => {
+    try {
+      const abs = path.resolve(String(p || ''));
+      if (!/\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|glb|gltf|obj|stl)$/i.test(abs)) return { ok: false, error: 'unsupported' };
+      if (!fs.existsSync(abs)) return { ok: false, error: 'missing' };
+      const sender = event && event.sender;
+      if (sender && fileGrants && typeof fileGrants.grantExistingFile === 'function') fileGrants.grantExistingFile(sender.id, abs, { read: true });
+      return { ok: true, path: abs };
+    } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
   // r155: отдаём окну предзагруженный (до старта UI) заголовок/bbox облака из argv — без чтения точек и IPC-ожидания.
   ipcMain.handle('bim:preloadedCloudHead', () => {
     const h = preloadedCloudHead; if (!h) return null;

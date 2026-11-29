@@ -392,6 +392,73 @@
       } catch (e) { }
     });
   }
+  /* r225: перетаскивание файла облака из Проводника прямо на стартовый экран —
+   запоминаем путь в main и сразу входим в проект, где облако откроется автоматически. */
+  var DROP_CLOUD_RE = /\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb)$/i;
+  function dropPathOf(file) {
+    try { return (api && api.getPathForFile) ? (api.getPathForFile(file) || '') : ((file && file.path) || ''); } catch (e) { return ''; }
+  }
+  // Проводник Windows кладёт в drag ещё и text/uri-list (file:///C:/...); берём как запасной путь,
+  // если Electron не отдал путь файла (актуально для ярлыков/архивных оболочек и тестов drag&drop).
+  function dropUriPath(dt) {
+    try {
+      var raw = (dt.getData('text/uri-list') || dt.getData('text/plain') || '').trim();
+      if (!raw) return '';
+      var lines = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (/^file:\/\//i.test(line)) {
+          var u = new URL(line);
+          var p = decodeURIComponent(u.pathname || '');
+          if (/^\/[a-zA-Z]:/.test(p)) p = p.slice(1);
+          return p.replace(/\//g, '\\');
+        }
+        if (/^[a-zA-Z]:[\\/]/.test(line)) return line;
+      }
+    } catch (e) {}
+    return '';
+  }
+  function dropHint(show) {
+    var h = $('dropHint');
+    if (!h) {
+      h = el('div', null); h.id = 'dropHint';
+      h.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;text-align:center;padding:32px;box-sizing:border-box;background:rgba(8,12,18,.72);border:3px dashed #5aa9ff;color:#eaf4ff;font:600 20px/1.45 "Segoe UI",system-ui,sans-serif;white-space:pre-line;pointer-events:none;';
+      h.textContent = 'Отпустите файл — открою облако в приложении\nLAS · LAZ · PLY · E57 · PCD · PTX · XYZ';
+      D.body.appendChild(h);
+    }
+    h.style.display = show ? 'flex' : 'none';
+  }
+  D.addEventListener('dragover', function (e) {
+    if (!e.dataTransfer) return;
+    var types = []; try { types = [].slice.call(e.dataTransfer.types || []); } catch (_) {}
+    if (types.indexOf('Files') < 0) return;
+    e.preventDefault(); try { e.dataTransfer.dropEffect = 'copy'; } catch (_) {}
+    dropHint(true);
+  });
+  D.addEventListener('dragleave', function (e) { if (!e.relatedTarget) dropHint(false); });
+  D.addEventListener('drop', async function (e) {
+    dropHint(false);
+    var files = e.dataTransfer && e.dataTransfer.files;
+    if (!files || !files.length) return;
+    var p = '';
+    for (var i = 0; i < files.length && !p; i++) { var q = dropPathOf(files[i]); if (q && DROP_CLOUD_RE.test(q)) p = q; }
+    if (!p) { var uq = dropUriPath(e.dataTransfer); if (uq && DROP_CLOUD_RE.test(uq)) p = uq; }
+    if (!p) return;
+    e.preventDefault();
+    say('Открываю ' + p.split(/[\\/]/).pop() + '…', 'ok');
+    try {
+      var r = (api && api.setDropPendingOpen) ? await api.setDropPendingOpen(p) : null;
+      if (!r || !r.ok) { say('Не удалось открыть файл: ' + ((r && r.error) || 'ошибка'), 'err'); return; }
+      if (!projects.length) { try { await load(); } catch (_) {} }
+      if (!selected && projects.length) {
+        var a = projects.filter(function (x) { return x.active; })[0] || projects[0];
+        if (a) choose(a.id);
+      }
+      if (selected) await openSelected();
+      else W.location.replace('index.html?fromStart=1&v=1300');
+    } catch (err) { say('Ошибка открытия файла: ' + why(err), 'err'); }
+  });
+
   if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', init); else init();
 })();
 
