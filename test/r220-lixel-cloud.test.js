@@ -39,15 +39,17 @@ test('r220: EDL-профиль управляет setEdl из профиля', (
   assert.match(APP, /window\.__bimSetRenderProfile = function/);
   assert.match(PRE, /renderProfileOverride: process\.env\.BIM_RENDER_PROFILE/);
 });
-test('r220: профиль lixeledl — целевой вид Lixel Studio (1 px + EDL 2.2)', () => {
-  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, EDL, ACES\)'/);
-  assert.match(APP, /lixeledl: \{[^}]*fixedPx: 1\.0/);
-  assert.match(APP, /lixeledl: \{[^}]*edl: true/);
+test('r220: профиль lixeledl — целевой вид Lixel Studio (адаптивная точка 1 px база)', () => {
+  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, ACES\)'/);
+  assert.match(APP, /lixeledl: \{[^}]*autoBase: 1\.0/);
+  assert.match(APP, /lixeledl: \{[^}]*attenuate: true/);
+  assert.match(APP, /lixeledl: \{[^}]*edl: false/);
+  assert.match(APP, /lixeledl: \{[^}]*attenuate: true/);
   assert.match(APP, /lixeledl: \{[^}]*edlRadius: 2\.2/);
   assert.match(APP, /lixeledl: \{[^}]*bright: 1\.05/);
   assert.match(APP, /lixeledl: \{[^}]*budget: 594110150/);
   assert.match(APP, /if \(prof === 'lixeledl'\) return 594110150;/);
-  assert.match(APP, /if \(prof === 'lixeledl'\) \{ viewer\.setCloudPointSize\(1\); viewer\.setMaxPointPx\(1\); return; \}/);
+  assert.match(APP, /if \(prof === 'lixeledl'\) \{ if \(viewer\.setAutoPointSize\) viewer\.setAutoPointSize\(true\);/);
   assert.match(APP, /const DEFAULT_RENDER_PROFILE = 'lixeledl';/);
   assert.match(APP, /id: 'profileLixelEdl'/);
   assert.match(APP, /args: \['lixeledl'\]/);

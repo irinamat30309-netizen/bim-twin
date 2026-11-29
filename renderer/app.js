@@ -231,7 +231,9 @@
     // r221: 2× SSAA (canvas 5120×2880 на окне 2560×1440) + ACES-тон как у референсов «После»:
     // «крапинка» падает в 4–8 раз, градиент/края растут на 16 %, цвет белых панелей/кирпича ближе
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, EDL, ACES)', soft: false, ssaa: 2, fixedPx: 1.0, autoBase: 1.0, cap: 1.0, minPx: 1.0, maxPx: 1.0, bright: 1.05, attenuate: false, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: false, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.55, edl: true, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 1.0, medianR: 2, smoothPasses: 2, holeFill: true },
+    // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
+    // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', soft: false, ssaa: 2, autoBase: 1.0, cap: 3.0, bright: 1.05, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.35, nearDensity: true, saturation: 1.30, gradeTone: 0.45, gradeContrast: 1.0, gradeGamma: 0.95, gradeExposure: 1.20, sharpen: 0.75, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.85, smoothYK: 0.25, medianR: 1, smoothPasses: 2, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -347,7 +349,7 @@
       // r220: «Lixel Studio (EDL)» — целевой вид по референсам Lixel: 2 px, EDL-радиус 2.2,
       // все точки файла; выбран DEFAULT (измеренно ближе всего к «До/После» по крапинке/яркости).
       if (!grp.items.some(function (i) { return i && i.id === 'profileLixelEdl'; })) {
-        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio 4.0 (2× SSAA, EDL, ACES)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio 4.0: 2× суперсэмплинг, 2 px точки, EDL-радиус 2.2 (EdlOutline), все точки, ACES-тон + unsharp (чёткость); DEFAULT' };
+        const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio 4.0 (2× SSAA, ACES)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio 4.0: 2× суперсэмплинг, 2 px точки, EDL-радиус 2.2 (EdlOutline), все точки, ACES-тон + unsharp (чёткость); DEFAULT' };
         grp.items.push(lxe); if (C.byId) C.byId.profileLixelEdl = lxe; added = true;
       }
       if (added) {
@@ -397,7 +399,8 @@
       // r220: Lixel cloud (1 px + EDL) — фиксированные 1 px, без auto-размера; назначаем ДО общего clamp.
       if (prof === 'lixel1') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }
       // r225: Lixel Studio (EDL) — точка 1 px (по замечанию заказчика «размер точек 2 → 1»).
-      if (prof === 'lixeledl') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }
+      // r227: адаптивный размер от локального шага (1 px база, до 3 px вблизи) без EDL-обводки.
+      if (prof === 'lixeledl') { if (viewer.setAutoPointSize) viewer.setAutoPointSize(true); if (viewer.setPointBasePx) viewer.setPointBasePx(1.0); if (viewer.setMaxPointPx) viewer.setMaxPointPx(3.0); return; }
       if (prof === 'classic') { viewer.setMaxPointPx(2.5); return; }
       if (prof === 'max') { viewer.setMaxPointPx(4.5); return; }
       const d = densityMode();

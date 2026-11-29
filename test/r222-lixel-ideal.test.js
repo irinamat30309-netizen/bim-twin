@@ -15,7 +15,9 @@ const SPLATVIEWER = read('renderer/splatviewer.js');
 test('r222: облако — unsharp в EDL-композите (uSharpen, гейт по глубине)', () => {
   assert.match(VIEWER, /uniform float uHoleFill; uniform float uHoleStep; uniform float uSharpen;/);
   assert.match(VIEWER, /if\(uSharpen > 0\.0001\)\{/);
-  assert.match(VIEWER, /c = clamp\(c \+ \(c - blur\) \* uSharpen, 0\.0, 1\.0\);/);
+  assert.match(VIEWER, /vec3 mn3 = c; vec3 mx3 = c;/);
+  assert.match(VIEWER, /float ys = clamp\(y0 \+ \(y0 - yb\) \* uSharpen, ymin, ymax\);/);
+  assert.match(VIEWER, /c = clamp\(c \+ vec3\(ys - y0\), mn3, mx3\);/);
   assert.match(VIEWER, /'uHoleFill', 'uHoleStep', 'uSharpen'\]/);
   assert.match(VIEWER, /uSharpen, \(this\._photoSharpen != null \? this\._photoSharpen : 0\)/);
   assert.match(VIEWER, /setSharpen\(v\) \{/);
@@ -23,8 +25,8 @@ test('r222: облако — unsharp в EDL-композите (uSharpen, гей
 });
 
 test('r222: профиль Lixel Studio 4.0 — SSAA+ACES+unsharp, ярче и контрастнее', () => {
-  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, EDL, ACES\)'/);
-  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.55/);
+  assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, ACES\)'/);
+  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.75/);
   assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.20/);
   assert.match(APP, /lixeledl: \{[^}]*gradeGamma: 0\.95/);
   assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.30/);

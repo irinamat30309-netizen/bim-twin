@@ -41,6 +41,7 @@ test('r225: startup.js — файл, брошенный на стартовый 
 });
 
 test('r225: размер точки по умолчанию — 1 px (lixeledl)', () => {
-  assert.ok(APP.includes('fixedPx: 1.0, autoBase: 1.0, cap: 1.0, minPx: 1.0, maxPx: 1.0'), 'lixeledl: не 1 px');
-  assert.ok(APP.includes("if (prof === 'lixeledl') { viewer.setCloudPointSize(1); viewer.setMaxPointPx(1); return; }"), 'legacy-ветка lixeledl не 1 px');
+  assert.ok(APP.includes('autoBase: 1.0, cap: 3.0'), 'lixeledl: база точки не 1 px');
+  assert.ok(APP.includes('attenuate: true'), 'lixeledl: нет адаптивного размера от шага');
+  assert.ok(APP.includes("if (prof === 'lixeledl') { if (viewer.setAutoPointSize) viewer.setAutoPointSize(true);"), 'legacy-ветка lixeledl не адаптивная');
 });

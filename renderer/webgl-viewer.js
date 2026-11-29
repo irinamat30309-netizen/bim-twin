@@ -301,6 +301,7 @@
     // r199 «Фото (Lixel)»: подавление цветового зерна старого recolor. По умолчанию усредняются
     // ТОЛЬКО Cb/Cr (яркость/резкость не мылится); uSmoothY — опциональное мягкое подавление luma-выбросов
     // (билатеральное, с узким окном по яркости), по умолчанию 0. Края/глубина не смешиваются с фоном.
+    float yMedG = 0.0;
     if(uSmooth > 0.0 || uSmoothY > 0.0){
       float y0 = dot(c, vec3(0.2126,0.7152,0.0722));
       vec3 accC = c; float wC = 1.0;
@@ -336,7 +337,7 @@
         lv[j + 1] = key;
       }
       vec3 avgC = accC / max(wC, 1e-4);
-      float yMed = lv[4];
+      float yMed = lv[4]; yMedG = yMed;
       float cb0 = -0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b;
       float cr0 = 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b;
       float cbs = -0.168736 * avgC.r - 0.331264 * avgC.g + 0.5 * avgC.b;
@@ -345,6 +346,16 @@
       float Cb = mix(cb0, cbs, uSmooth);
       float Cr = mix(cr0, crs, uSmooth);
       c = clamp(vec3(Y + 1.402 * Cr, Y - 0.344136 * Cb - 0.714136 * Cr, Y + 1.772 * Cb), 0.0, 1.0);
+    }
+
+    // r227: удаление одиночных тёмных/светлых точек-выбросов на поверхностях (мелкая «крапинка»,
+    // «чёрные проколы» на белых панелях). Заменяем только яркость на медиану соседей той же
+    // поверхности (медиана уже отфильтрована по глубине) — края объектов и мелкие детали не страдают.
+    if(yMedG > 0.001){
+      float yc = dot(c, vec3(0.2126,0.7152,0.0722));
+      bool darkOut = (yc < yMedG * 0.55) && (yMedG > 0.10);
+      bool brightOut = (yc > yMedG * 1.8 + 0.06) && (yMedG < 0.88);
+      if(darkOut || brightOut){ c = clamp(c + vec3(yMedG - yc), 0.0, 1.0); }
     }
     if(uStrength > 0.0001){
       // r199 (по настройкам Lixel EdlOutline и замечанию lead): сначала билатерально сглаживаем глубину —
@@ -383,17 +394,29 @@
     }
     // r222: умеренная резкость (unsharp) на финальном композите — поднимает локальный контраст
     // «фотографичности» на SSAA-кадре, не возвращая крапинку (соседи уже усреднены суперсэмплингом).
+    // r227: резкость БЕЗ «чёрной обводки»: подъём локального контраста ограничен диапазоном
+    // яркости соседей (не выходим за уже наблюдаемые min/max) — unsharp больше не даёт тёмных
+    // и светлых ореолов вокруг проводов, окон и краёв объектов; правим только яркость, цвет сохраняем.
     if(uSharpen > 0.0001){
-      vec3 acc = vec3(0.0); float wsum = 0.0;
+      const vec3 LUM = vec3(0.2126,0.7152,0.0722);
+      vec3 acc = vec3(0.0); vec3 mn3 = c; vec3 mx3 = c; float wsum = 0.0;
       for(int i = 0; i < 8; i++){
         float a = float(i) * 0.7853981634;
         vec2 off = vec2(cos(a), sin(a)) * uTexel;
         float dn = texture(uDep, vUv + off).r;
         if(dn >= 1.0) continue;
         if(abs(lin(dn) - lin(d0)) > 0.05) continue;
-        acc += texture(uCol, vUv + off).rgb; wsum += 1.0;
+        vec3 cn = texture(uCol, vUv + off).rgb;
+        acc += cn; wsum += 1.0; mn3 = min(mn3, cn); mx3 = max(mx3, cn);
       }
-      if(wsum > 3.0){ vec3 blur = acc / wsum; c = clamp(c + (c - blur) * uSharpen, 0.0, 1.0); }
+      if(wsum > 3.0){
+        vec3 blur = acc / wsum;
+        float y0 = dot(c, LUM), yb = dot(blur, LUM);
+        float ymin = min(dot(mn3, LUM), y0);
+        float ymax = max(dot(mx3, LUM), y0);
+        float ys = clamp(y0 + (y0 - yb) * uSharpen, ymin, ymax);
+        c = clamp(c + vec3(ys - y0), mn3, mx3);
+      }
     }
     frag = vec4(c, 1.0);
   }`;
@@ -3178,7 +3201,7 @@
     setAutoPointSize(on) { this._autoPointSize = on !== false; if (this._autoPointSize) { this._cloudDisplay.pointSize = null; this._attenuate = true; this._denseFill = false; } this.render(); this._notifyCloudChanged(); return this._autoPointSize; }
     autoPointSizeOn() { return !!this._autoPointSize; }
     setMaxPointPx(px) { const v = +px; if (isFinite(v)) this._ptMaxCap = Math.max(1.5, Math.min(5.0, v)); this.render(); return this._ptMaxCap; }
-    setPointBasePx(px) { const v = +px; if (isFinite(v)) this._autoPointBasePx = Math.max(1.5, Math.min(4.0, v)); this.render(); return this._autoPointBasePx; }
+    setPointBasePx(px) { const v = +px; if (isFinite(v)) this._autoPointBasePx = Math.max(1.0, Math.min(4.0, v)); this.render(); return this._autoPointBasePx; }
     // r172: качество рендера auto/high/fast — не режем точки в 3D ниже 60–70 % и разрешение ниже 85 %.
     setQualityMode(mode) {
       mode = (mode === 'high' || mode === 'fast') ? mode : 'auto';
@@ -3350,7 +3373,10 @@
       gl.uniform1f(this._edlU.uSmoothY, _smY);
       gl.uniform1f(this._edlU.uMedianR, (this._photoMedianR != null && this._photoMedianR > 1.5) ? 2.0 : 1.0);
     gl.uniform1f(this._edlU.uHoleFill, this._photoHoleFill ? 1.0 : 0.0);
-      gl.uniform1f(this._edlU.uHoleStep, (this._ssaa || 1));
+      // r227: шаг заполнения дыр масштабируется под текущий размер точки — на крупном плане
+      // (точки 3-10 px) закрываются чёрные «проколы»/зазоры на поверхности, на общем виде — как раньше.
+      const holePt = Math.max(1, Math.min(4, Math.round((this._lastCloudPtPx || 1) * 0.8)));
+      gl.uniform1f(this._edlU.uHoleStep, (this._ssaa || 1) * holePt);
       gl.uniform1f(this._edlU.uSharpen, (this._photoSharpen != null ? this._photoSharpen : 0));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null); gl.enable(gl.DEPTH_TEST); gl.useProgram(this.prog); gl.activeTexture(gl.TEXTURE0);
@@ -3573,11 +3599,11 @@
           const vhA = (gl.canvas && gl.canvas.height) || 1080;
           const dprA = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2) * (this._renderScale || 1);
           const hCss = vhA / Math.max(0.5, dprA);
-          const auto = Math.max(1.5, Math.min(4.0, hCss / 1200 * (this._autoPointBasePx || 2.3))) * (this._ptSizeMul || 1);
+          const auto = Math.max(1.0, Math.min(4.0, hCss / 1200 * (this._autoPointBasePx || 2.3))) * (this._ptSizeMul || 1);
           const softCap = this._softSplats && !this._softSplatsFail ? 3.2 : 3.0;
           const autoH = Math.min(softCap, auto);
           const moving = this._interacting ? Math.max(2.0, autoH * (this._motionSizeScale || 0.9)) : autoH;
-          baseSize = Math.max(1.2, Math.min(6.0, moving));
+          baseSize = Math.max(1.0, Math.min(6.0, moving));
         }
         // ревизия 8: при движении рисуем только часть точек (адаптивно по времени кадра); размер точек растёт на корень из доли пропущенного, чтобы поверхность не рассыпалась
         let dcI = o.count;
@@ -3620,6 +3646,7 @@
           gl.uniform1f(this.u.uPtMax, photoMax);
           baseSize = photoBase;
         }
+        try { this._lastCloudPtPx = Math.max(baseSize || 1, Math.min(10, this._ptMaxCap || 3)); } catch (_) {}
         gl.uniform1f(this.u.uFrame, (isCloud && this._frameBox) ? 1 : 0);
         gl.uniform1f(this.u.uPointSize, baseSize);
         if (!o.col) { o._uColorCache = o._uColorCache || new Float32Array(o.color || [0.82, 0.86, 0.93]); gl.uniform3fv(this.u.uColor, o._uColorCache); }
