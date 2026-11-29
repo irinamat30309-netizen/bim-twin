@@ -419,7 +419,7 @@
     return '';
   }
   function dropHint(show) {
-    var h = $('dropHint');
+    var h = D.getElementById('dropHint');
     if (!h) {
       h = el('div', null); h.id = 'dropHint';
       h.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;text-align:center;padding:32px;box-sizing:border-box;background:rgba(8,12,18,.72);border:3px dashed #5aa9ff;color:#eaf4ff;font:600 20px/1.45 "Segoe UI",system-ui,sans-serif;white-space:pre-line;pointer-events:none;';
