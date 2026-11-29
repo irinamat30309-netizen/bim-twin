@@ -494,7 +494,7 @@
       this.base = []; this.overlay = []; this.bbox = { mn: [-1, 0, -1], mx: [1, 3, 1] };
       this._octActive = false; this._octIndex = null; this._octFetch = null; this._octCache = null; this._octBudget = Infinity; this._octAll = true; this._octMovePct = 100; this._octIdleLimit = 0; this._octVramBytes = 0;
       this._octGeneration = 0; this._octFailures = null; this._octNow = null; // cancel stale node reads; bounded retry state
-      this._interBudget = 128000000; this._perfProfile = 'balanced'; this._densityBoost = 1.4; // бюджет точек при движении камеры (порог плотности): 6 млн — без подвисаний на больших LAS
+      this._interBudget = 128000000; this._perfProfile = 'balanced'; this._densityBoost = 1.4; this._motionPointCap = 0; // r241: потолок точек при вращении для 60+ FPS (в покое — полный кадр) // бюджет точек при движении камеры (порог плотности): 6 млн — без подвисаний на больших LAS
       this._selDepthMode = 0; this._selThrough = false; // режим глубины выделения: 0 тонко / 1 шире / 2 насквозь
       this._selGrowPx = null; // расширение точек-окклюдеров в pick-проходе (px); null = авто по режиму глубины
       this._selSubtract = false;   // режим снятия выделения (Alt / кнопка): рамка/лассо УБИРАЕТ точки
@@ -3201,6 +3201,7 @@
     setAutoPointSize(on) { this._autoPointSize = on !== false; if (this._autoPointSize) { this._cloudDisplay.pointSize = null; this._attenuate = true; this._denseFill = false; } this.render(); this._notifyCloudChanged(); return this._autoPointSize; }
     autoPointSizeOn() { return !!this._autoPointSize; }
     setMaxPointPx(px) { const v = +px; if (isFinite(v)) this._ptMaxCap = Math.max(1.5, Math.min(5.0, v)); this.render(); return this._ptMaxCap; }
+    setMotionPointCap(n) { const v = +n; this._motionPointCap = isFinite(v) && v > 0 ? Math.max(1000000, Math.min(600000000, v)) : 0; this.render(); return this._motionPointCap; }
     setPointBasePx(px) { const v = +px; if (isFinite(v)) this._autoPointBasePx = Math.max(1.0, Math.min(4.0, v)); this.render(); return this._autoPointBasePx; }
     // r172: качество рендера auto/high/fast — не режем точки в 3D ниже 60–70 % и разрешение ниже 85 %.
     setQualityMode(mode) {
@@ -3608,6 +3609,9 @@
         }
         // ревизия 8: при движении рисуем только часть точек (адаптивно по времени кадра); размер точек растёт на корень из доли пропущенного, чтобы поверхность не рассыпалась
         let dcI = o.count;
+        // r241: при вращении держим 60+ FPS — рисуем не больше _motionPointCap точек (в покое — все);
+        // облако перемешано, поэтому подвыборка равномерная по сцене.
+        if (isCloud && this._interacting && this._motionPointCap > 0) dcI = Math.min(dcI, this._motionPointCap);
         if (isCloud && this._interacting && o._shuffled && !o._lod && !(this._octMovePct >= 100)) { const b = this._interBudget || 4000000; if (dcI > b) dcI = b; dcI = Math.min(dcI, this._octMovePct > 0 ? Math.max(100000, Math.round(o.count * this._octMovePct / 100)) : this.interactivePointBudget(o.count)); }   // ревизия 14: «Все точки» (100) — при движении тоже рисуется всё облако
         // ревизия 16: облако из кирпичей — кирпичи вне экрана не рисуются; бюджет точек при движении делится между видимыми кирпичами
         let plan = null, visN = o.count;

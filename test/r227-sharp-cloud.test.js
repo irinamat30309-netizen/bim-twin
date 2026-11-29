@@ -19,6 +19,9 @@ test('r227: профиль по умолчанию без EDL-обводки, а
   assert.ok(APP.includes('gradeContrast: 1.03'), 'контраст 1.03');
   assert.ok(APP.includes('setProfileSoft(!!pr.soft)'), 'жёсткие точки (без мягких сплэтов)');
   assert.ok(APP.includes("qualityMode: 'high'"), 'высокий режим рендера (без просадки при прокрутке)');
+  assert.ok(APP.includes('motionCap: 28000000'), 'потолок точек при вращении для 60+ FPS');
+  assert.ok(APP.includes('viewer.setMotionPointCap(pr.motionCap || 0)'), 'профиль применяет motionCap');
+  assert.ok(VIEWER.includes('this._motionPointCap > 0) dcI = Math.min(dcI, this._motionPointCap)'), 'draw-лимит при движении');
   assert.ok(APP.includes('viewer.setQualityMode(pr.qualityMode)'), 'профиль применяет quality mode');
   assert.ok(APP.includes('edl: false'), 'EDL выключен (нет чёрной обводки)');
   assert.ok(APP.includes('smoothYK: 0.25'), 'меньше luma-сглаживания');
