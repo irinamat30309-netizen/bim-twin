@@ -18,6 +18,8 @@ test('r227: профиль по умолчанию без EDL-обводки, а
   assert.ok(APP.includes('saturation: 1.33'), 'насыщенность 1.33');
   assert.ok(APP.includes('gradeContrast: 1.03'), 'контраст 1.03');
   assert.ok(APP.includes('setProfileSoft(!!pr.soft)'), 'жёсткие точки (без мягких сплэтов)');
+  assert.ok(APP.includes("qualityMode: 'high'"), 'высокий режим рендера (без просадки при прокрутке)');
+  assert.ok(APP.includes('viewer.setQualityMode(pr.qualityMode)'), 'профиль применяет quality mode');
   assert.ok(APP.includes('edl: false'), 'EDL выключен (нет чёрной обводки)');
   assert.ok(APP.includes('smoothYK: 0.25'), 'меньше luma-сглаживания');
   assert.ok(APP.includes('medianR: 1'), 'медиана 3x3 вместо 5x5');
