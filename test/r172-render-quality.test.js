@@ -21,9 +21,9 @@ const PANEL = read('renderer/ui/perf-panel.js');
 test('r195: размер точки — авто 2.8 px (2–3), в движении ≥2.0 px', () => {
   assert.match(SRC, /this\._autoPointSize = true; this\._autoPointBasePx = 2\.3; this\._ptMaxCap = 4\.0; this\._softSplats = false; this\._softSplatsLimit = 150000000/, 'дефолт авто-точки 2.3 px');
   assert.match(SRC, /hCss \/ 1200 \* \(this\._autoPointBasePx \|\| 2\.3\)/, 'формула адаптивной точки');
-  assert.match(SRC, /Math\.max\(1\.5, Math\.min\(4\.0, hCss \/ 1200/, 'клэмп базы 3–5 px');
+  assert.match(SRC, /Math\.max\(1\.0, Math\.min\(4\.0, hCss \/ 1200/, 'клэмп базы 1–4 px');
   assert.match(SRC, /Math\.max\(2\.0, autoH \* \(this\._motionSizeScale \|\| 0\.9\)\)/, 'в движении не меньше 2.5 px');
-  assert.match(APP, /viewer\.setPointBasePx\) viewer\.setPointBasePx\(2\.3\)/, 'приложение задаёт базу 3.4 px');
+  assert.match(APP, /viewer\.setPointBasePx\) viewer\.setPointBasePx\(pr\.autoBase\)/, 'приложение задаёт базу из профиля');
 });
 
 test('r172: базовый тон без пересвета, «Как в Lixel» — пресет', () => {
