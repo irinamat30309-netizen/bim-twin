@@ -2878,6 +2878,12 @@
     // r222: «Lixel Studio 4.0» — фотореалистичный 3DGS прямо в окне приложения (встроенный .sog).
     async function openBundledSplat(which) {
       try {
+        // r245: фотореалистичный 3DGS открываем проверенным отдельным окном (SuperSplat, 2560x1440) —
+        // встроенный мини-вьюер давал искажённые сплэты на этой модели.
+        if ((which || 'fasad-3dgs') === 'fasad-3dgs' && API && API.openSplat) {
+          const rr = await API.openSplat();
+          if (rr && rr.ok !== false) return;
+        }
         if (!(API && API.readSplatBundle)) { toast('3DGS доступен в десктоп-версии'); return; }
         const kind = which || 'fasad-3dgs';
         toast(kind === 'cloud-splats' ? 'Загружаю фото-сплаты облака («Lixel Studio 4.0»)…' : 'Загружаю фотореалистичный 3DGS («Lixel Studio 4.0»)…');

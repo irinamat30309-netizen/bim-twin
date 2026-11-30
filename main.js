@@ -714,6 +714,24 @@ function createWindow() {
   // это убирает гонку «клик раньше, чем загрузился startup.js» и ускоряет путь до рабочей области.
   try { win.loadFile(path.join(__dirname, 'renderer', 'startup.html'), pendingOpen ? { query: { auto: '1' } } : undefined); }
   catch (_) { win.loadFile(path.join(__dirname, 'renderer', 'startup.html')); }
+
+  // r245: ярлык «3DGS фотореализм» — открыть встроенный 3DGS-вьюер сразу после загрузки окна.
+  if (process.argv.includes('--splat')) {
+    const openSplatWhenReady = (left) => {
+      if (!win || win.isDestroyed()) return;
+      win.webContents.executeJavaScript('!!(window.bimAPI && window.bimAPI.openSplat)')
+        .then((ok) => {
+          if (ok) {
+            win.webContents.executeJavaScript('window.bimAPI.openSplat()')
+              .catch(() => {});
+          } else if (left > 0) {
+            setTimeout(() => openSplatWhenReady(left - 1), 1500);
+          }
+        })
+        .catch(() => { if (left > 0) setTimeout(() => openSplatWhenReady(left - 1), 1500); });
+    };
+    win.webContents.once('did-finish-load', () => setTimeout(() => openSplatWhenReady(80), 2500));
+  }
   win.webContents.on('did-finish-load', () => {
     try { win.webContents.setZoomFactor(1); } catch (_) {}
   });
