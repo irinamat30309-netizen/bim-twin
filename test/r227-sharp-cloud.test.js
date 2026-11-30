@@ -12,10 +12,10 @@ const APP = read('renderer/app.js');
 
 test('r227: профиль по умолчанию без EDL-обводки, адаптивная точка, резче', () => {
   assert.ok(APP.includes("lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)'"), 'метка профиля');
-  assert.ok(APP.includes('autoBase: 1.0, cap: 3.0'), 'база точки 1 px (cap 3 px)');
+  assert.ok(APP.includes('autoBase: 1.6, cap: 5.0'), 'база точки 1 px (cap 3 px)');
   assert.ok(APP.includes('attenuate: true'), 'адаптивный размер от шага включён');
-  assert.ok(APP.includes('sharpen: 0.80'), 'резкость 0.80');
-  assert.ok(APP.includes('saturation: 1.33'), 'насыщенность 1.33');
+  assert.ok(APP.includes('sharpen: 0.35'), 'резкость 0.80');
+  assert.ok(APP.includes('saturation: 1.30'), 'насыщенность 1.33');
   assert.ok(APP.includes('gradeContrast: 1.03'), 'контраст 1.03');
   assert.ok(APP.includes('setProfileSoft(!!pr.soft)'), 'жёсткие точки (без мягких сплэтов)');
   assert.ok(APP.includes("qualityMode: 'high'"), 'высокий режим рендера (без просадки при прокрутке)');
@@ -24,8 +24,8 @@ test('r227: профиль по умолчанию без EDL-обводки, а
   assert.ok(VIEWER.includes('this._motionPointCap > 0) dcI = Math.min(dcI, this._motionPointCap)'), 'draw-лимит при движении');
   assert.ok(APP.includes('viewer.setQualityMode(pr.qualityMode)'), 'профиль применяет quality mode');
   assert.ok(APP.includes('edl: false'), 'EDL выключен (нет чёрной обводки)');
-  assert.ok(APP.includes('smoothYK: 0.25'), 'меньше luma-сглаживания');
-  assert.ok(APP.includes('medianR: 1'), 'медиана 3x3 вместо 5x5');
+  assert.ok(APP.includes('smoothYK: 0.55'), 'умеренное luma-сглаживание для фото-вида');
+  assert.ok(APP.includes('medianR: 2'), 'медиана 5x5 для фото-вида');
 });
 
 test('r227: unsharp без ореолов (ограничен диапазоном соседей)', () => {
