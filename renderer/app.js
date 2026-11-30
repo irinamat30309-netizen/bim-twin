@@ -954,6 +954,7 @@
       if (!p || window.__bimPendingCloudStarted) return;
       window.__bimPendingCloudStarted = 1;
       // r149: пропускаем предварительную карту «Перед загрузкой» (она сканировала файл и давала +16 с до первого кадра)
+      if (/\.xbin$/i.test(p) && window.__bimOpenXbin) { window.__bimOpenXbin(p); return; }   // r246
       window.__bimOpenCloudPath(p, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
     }).catch(function () {});
   }
@@ -977,13 +978,13 @@
     parts.push('Сканер: ' + (x.model || 'XGRIDS Lixel') + (x.lidar ? ', лидар ' + x.lidar : '') + (x.cams ? ', камер: ' + x.cams + (x.camRes ? ' (' + x.camRes + ')' : '') : '') + ', файл ' + gb(x.size || 0) + '.');
     if (r.poses && r.poses.n) parts.push('Съёмка: ' + Math.max(1, Math.round((r.poses.duration || 0) / 60)) + ' мин, путь ' + Math.round(r.poses.length || 0) + ' м (траектория ' + r.poses.name + ').');
     if (!r.cloud && x.lidarReady && r.poses && r.poses.n && typeof API.xbinBuildCloud === 'function') {   // ревизия 24: облако из сырого лидара
-      return window.__bimXbinCloud(p, r, parts.join(' ') + ' В папке проекта нет облака точек — его можно собрать из сырых данных лидара в .xbin.');
+      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true });
     }
     if (!r.cloud) {
       const msg = parts.join(' ') + ' В папке проекта нет облака точек. В .xbin записаны сырые данные (пакеты лидара, IMU, кадры камер)' + (x.lidarReady ? ' — облако из них собирается по траектории сканера project_data/poses.csv, а её в папке проекта нет.' : ' — облако из них собирает SLAM-пересчёт в Lixel Studio.');
-      if (kit && kit.ask) await kit.ask({ title: 'Проект сканера без облака', message: msg, hint: 'Положите в папку с .xbin файл map.las со сканера, экспорт из Lixel Studio (LAS) или папку project_data с poses.csv и откройте .xbin ещё раз.', okLabel: 'Понятно', cancelLabel: 'Закрыть' });
-      else toast('В папке .xbin нет облака точек (map.las или экспорт Lixel Studio)');
-      return false;
+      // r246: готового облака нет — собираем его из сырых данных лидара автоматически (фотоцвет)
+      toast('Готового облака нет — собираю облако из данных .xbin (фотоцвет)…');
+      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true });
     }
     const c = r.cloud, KIND = { studio: 'экспорт Lixel Studio', realtime: 'облако реального времени со сканера', other: 'облако проекта' };
     parts.push('Облако: ' + c.name + ' — ' + (KIND[c.kind] || KIND.other) + (c.points ? ', ' + fmtMln(c.points) + ' млн точек' : '') + ', ' + gb(c.size || 0) + '.');
@@ -992,21 +993,16 @@
     const hint = photo ? 'Цвет по кадрам камер из .xbin: Автоочистка → «Цвет по фото сканера» (файл .xbin и траектория найдутся сами).'
       : (c.hasTime === false ? 'В облаке нет времени точек — цвет по фото камер для него недоступен.' : (!r.poses ? 'Траектория poses.csv не найдена — цвет по фото потребует выбрать её вручную.' : ''));
     const canBuild = x.lidarReady && r.poses && r.poses.n && typeof API.xbinBuildCloud === 'function';   // ревизия 25: своё облако из лидара — точнее map.las
-    if (kit && canBuild && kit.form) {
-      const v = await kit.form({ title: 'Проект сканера Lixel', message: parts.join(' '), hint: hint || undefined, okLabel: 'Продолжить', wide: true,
-        fields: [{ key: 'src', label: 'Облако', type: 'select', value: 'project', options: [
-          { value: 'project', label: 'Открыть ' + c.name + ' (' + (KIND[c.kind] || KIND.other) + ')' },
-          { value: 'lidar', label: 'Собрать своё облако из сырого лидара .xbin — ' + (c.kind === 'studio' ? 'плотнее' : 'плотнее и точнее') }] }] });
-      if (!v) return false;
-      if (v.src === 'lidar') return window.__bimXbinCloud(p, r, '');
-    } else if (kit && kit.ask) { const go = await kit.ask({ title: 'Проект сканера Lixel', message: parts.join(' '), hint: hint || undefined, okLabel: 'Открыть облако', cancelLabel: 'Отмена', wide: true }); if (!go) return false; }
-    const ok = await window.__bimOpenCloudPath(c.path, { fresh: true });
+    // r246: в папке проекта есть готовое облако (map.las / экспорт Lixel Studio) — открываем сразу,
+    // без диалогов: именно этого ждёт пользователь от «открыть .xbin».
+    toast('Открываю обработанное облако проекта: ' + c.name + '…');
+    const ok = await window.__bimOpenCloudPath(c.path, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
     if (ok && photo) setTimeout(() => toast('Цвет по фото камер: Автоочистка → «Цвет по фото сканера»'), 2500);
     return ok;
   };
   // Ревизия 24: облако из сырого лидара .xbin (в папке проекта нет map.las / экспорта Lixel Studio, или нужно своё облако).
   // Точки лидара переводятся в координаты проекта по траектории poses.csv и калибровкам из .xbin; результат — LAS рядом с .xbin.
-  window.__bimXbinCloud = async function (p, info, lead) {
+  window.__bimXbinCloud = async function (p, info, lead, opts) {
     if (!API || typeof API.xbinBuildCloud !== 'function') { toast('Облако из .xbin собирается в десктоп-версии'); return false; }
     await ensureProjectFolder();
     if (!info) { try { info = await API.openXbin(p); } catch (e) { info = { ok: false, message: String((e && e.message) || e) }; } }
@@ -1019,7 +1015,9 @@
     // r179: для очень длинных сканов (>30 мин) уточнение по умолчанию выключено — иначе сборка 35-мин скана
     // с refine идёт ~22+ мин; пользователь может включить галку, если нужно качество.
     let density = 'all', refine = true, fast = true, color = x.photoReady ? 'photo' : 'gray', edge = true, finish = true;
-    if (kit && kit.form) {
+    // r246: автоматическая сборка без диалогов (обычная плотность, без долгого уточнения траектории)
+    if (opts && opts.silent) { density = 'normal'; refine = false; fast = true; }
+    if (!(opts && opts.silent) && kit && kit.form) {
       const v = await kit.form({ title: 'Облако из сырого лидара (.xbin)', okLabel: 'Собрать облако', wide: true,
         message: (lead ? lead + ' ' : '') + 'Точки лидара переводятся в координаты проекта по траектории сканера (' + info.poses.name + ', ' + mins + ' мин) и калибровкам из .xbin. Результат — LAS рядом с .xbin со временем точек: после сборки работают «Движущиеся объекты» и «Автоочистка».' + (x.photoReady ? ' Лидар сам по себе цвета не видит (только яркость отражения — серое облако), поэтому настоящий цвет точкам даётся по кадрам камер сканера из того же .xbin (около 1 минуты на 10–15 млн точек; серое облако можно раскрасить и потом).' : ' Камер в .xbin нет — облако будет серым (яркость отражения лидара).'),
         hint: 'Поза сканера между точками траектории (5 раз в секунду) дополняется гироскопом IMU из .xbin, а уточнение по облаку подгоняет траекторию так, чтобы стены и пол из разных проходов совпали: поверхности тоньше, чем в map.las со сканера. Отражения от корпуса сканера убираются. Сборка идёт в фоне: без уточнения — около 1 минуты на 5–10 минут съёмки, с быстрым уточнением — примерно как длилась съёмка (15 минут съёмки — около 15–20 минут), без него — в 2,5–3,5 раза дольше.',
@@ -6839,7 +6837,7 @@
   }
 
   /* r225: перетаскивание файла из Проводника в окно — сразу открываем облако/модель. */
-  const DROP_OPEN_RE = /\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|glb|gltf|obj|stl)$/i;
+  const DROP_OPEN_RE = /\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|glb|gltf|obj|stl|xbin)$/i;
   function dropFilePath(file) {
     try { return (API && typeof API.getPathForFile === 'function') ? (API.getPathForFile(file) || '') : ((file && file.path) || ''); } catch (_) { return ''; }
   }
@@ -6900,6 +6898,11 @@
     toast('Открываю ' + name + '…');
     (async () => {
       try { if (API && typeof API.grantDroppedPath === 'function') await API.grantDroppedPath(p); } catch (_) {}
+      if (/\.xbin$/i.test(p) && window.__bimOpenXbin) {   // r246: .xbin — открыть/собрать облако проекта
+        const okX = await window.__bimOpenXbin(p);
+        if (!okX) toast('Не удалось открыть ' + name);
+        return;
+      }
       const ok = await window.__bimOpenCloudPath(p, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
       if (!ok) toast('Не удалось открыть ' + name);
     })().catch((err) => { console.warn('drop-open', err); toast('Ошибка открытия файла'); });

@@ -394,7 +394,7 @@
   }
   /* r225: перетаскивание файла облака из Проводника прямо на стартовый экран —
    запоминаем путь в main и сразу входим в проект, где облако откроется автоматически. */
-  var DROP_CLOUD_RE = /\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb)$/i;
+  var DROP_CLOUD_RE = /\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|xbin)$/i;
   function dropPathOf(file) {
     try { return (api && api.getPathForFile) ? (api.getPathForFile(file) || '') : ((file && file.path) || ''); } catch (e) { return ''; }
   }

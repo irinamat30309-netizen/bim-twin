@@ -1607,7 +1607,7 @@ function registerIpc() {
   ipcMain.handle('bim:setDropPendingOpen', (event, p) => {
     try {
       const abs = String(p || '');
-      if (!abs || !/\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb)$/i.test(abs)) return { ok: false, error: 'unsupported' };
+      if (!abs || !/\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|xbin)$/i.test(abs)) return { ok: false, error: 'unsupported' };
       if (!fs.existsSync(abs)) return { ok: false, error: 'missing' };
       pendingOpen = path.resolve(abs);
       preloadedCloudHead = null;
@@ -1623,7 +1623,7 @@ function registerIpc() {
   ipcMain.handle('bim:grantDroppedPath', (event, p) => {
     try {
       const abs = path.resolve(String(p || ''));
-      if (!/\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|glb|gltf|obj|stl)$/i.test(abs)) return { ok: false, error: 'unsupported' };
+      if (!/\.(las|laz|ply|pcd|e57|pts|xyz|xyzrgb|glb|gltf|obj|stl|xbin)$/i.test(abs)) return { ok: false, error: 'unsupported' };
       if (!fs.existsSync(abs)) return { ok: false, error: 'missing' };
       const sender = event && event.sender;
       if (sender && fileGrants && typeof fileGrants.grantExistingFile === 'function') fileGrants.grantExistingFile(sender.id, abs, { read: true });
