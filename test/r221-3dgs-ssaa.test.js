@@ -34,10 +34,10 @@ test('r221: профиль lixeledl — 2x SSAA + ACES-тон + компенса
   assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, ACES\)'/);
   assert.match(APP, /lixeledl: \{[^}]*ssaa: 2/);
   assert.match(APP, /lixeledl: \{[^}]*gradeTone: 0\.0/);
-  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.35/);
-  assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.18/);
-  assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.06/);
-  assert.match(APP, /lixeledl: \{[^}]*bright: 1\.04/);
+  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.55/);
+  assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.26/);
+  assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.15/);
+  assert.match(APP, /lixeledl: \{[^}]*bright: 1\.12/);
   // старые целевые величины Lixel остаются
   assert.match(APP, /lixeledl: \{[^}]*edlRadius: 2\.2/);
   assert.match(APP, /lixeledl: \{[^}]*budget: 594110150/);
