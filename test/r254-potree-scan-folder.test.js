@@ -50,3 +50,10 @@ test('r254: высокий режим рендера применяется до
   assert.ok(iQuality > 0 && iBase > 0, 'нет вызовов режима/базы точки');
   assert.ok(iQuality < iBase, 'qualityMode применяется после базы точки и перебивает профиль');
 });
+
+test('r254b: при вращении лёгкий LOD, в покое полный кадр (60 FPS без видимых срезов)', () => {
+  assert.ok(APP.includes('setMotionPointCap(cap)'), 'нет адаптивного потолка при вращении');
+  assert.ok(APP.includes('n >= 200000000 ? 20000000'), 'потолок для больших облаков не задан');
+  assert.ok(APP.includes('viewer._motionSizeScale = 1.25'), 'сплэт при движении не увеличен');
+  assert.ok(APP.includes('motionCap: 0'), 'профиль не должен резать точки в покое');
+});

@@ -1249,14 +1249,23 @@ function registerIpc() {
     } else {
       // r254: в папке нет LAS, но есть родное облако Lixel (map_potree / project_data/model) —
       // отдаём окну данные для авто-конвертации в map.las.
-      try {
-        const root = path.dirname(abs);
-        const pd = potree2las.findPotreeDir(root);
-        if (pd) {
-          try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-          info.potree = { dir: pd, root, out: path.join(root, 'map.las') };
-        }
-      } catch (_) {}
+      const root = path.dirname(abs);
+      let pd = null; try { pd = potree2las.findPotreeDir(root); } catch (_) { pd = null; }
+      if (pd) {
+        try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+        info.potree = { dir: pd, root, out: path.join(root, 'map.las') };
+      } else if (info.xbin && info.xbin.lidarReady && info.poses && info.poses.n) {
+        // r255: в папке только сырой .xbin и траектория — облака нет вовсе. Окно соберёт облако из лидара,
+        // покрасит его по фото кадров и сохранит map.las рядом с .xbin. На чтение папку открываем сразу,
+        // на запись — только один будущий файл map.las (grantPlannedFile), сама папка на запись не открывается.
+        try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+        const mapLas = path.join(root, 'map.las');
+        let planned = null; try { planned = grantPlannedOutput(event, mapLas); } catch (_) { planned = null; }
+        info.scanDir = root;
+        info.needsBuild = true;
+        info.mapLasPath = planned || mapLas;
+        info.mapLasWritable = !!planned;
+      }
     }
     return Object.assign({ ok: true }, info);
   });
@@ -1377,6 +1386,52 @@ function registerIpc() {
     job.cancelled = true;
     try { if (job.recolorStop) job.recolorStop(); } catch (_) {}   // ревизия 36: идёт цвет по фото — облако остаётся серым
     if (!job.finished) { try { job.worker.terminate().catch(() => {}); } catch (_) {} }
+  });
+  // r255: папка скана без map.las и без map_potree — собранное из сырого .xbin облако кладём рядом с .xbin
+  // как map.las, чтобы следующее открытие папки/.xbin поднимало готовое облако без пересборки и перекраски.
+  // Запись разрешена только для конкретного map.las в папке, открытой через диалог (grantPlannedFile):
+  // сама папка на запись не открывается. Существующий map.las не перезаписывается — он и есть готовое облако.
+  ipcMain.handle('bim:xbinSaveMapLas', async (event, a) => {
+    let tmp = null;
+    try {
+      a = a || {};
+      const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
+      const src = resolveAuthorizedFile(event, String(a.path || ''), new Set(['.las']));
+      if (!src) return { ok: false, error: 'path_not_authorized', message: 'Нет доступа к собранному облаку LAS.' };
+      const xbinAbs = resolveAuthorizedFile(event, String(a.xbinPath || ''), new Set(['.xbin']));
+      if (!xbinAbs) return { ok: false, error: 'xbin_not_authorized', message: 'Нет доступа к файлу .xbin — откройте его через «Открыть».' };
+      const dir = path.dirname(xbinAbs), out = path.join(dir, 'map.las');
+      const approved = resolveAuthorizedOutput(event, out);   // право записи только на этот файл
+      if (!approved) return { ok: false, error: 'no_write', message: 'Папка скана открыта только на чтение — map.las рядом с .xbin не сохранён.' };
+      let posesAbs = null, points = null;
+      try { const info = require('./xbin-project').inspect(xbinAbs); if (info && info.poses && info.poses.path) posesAbs = info.poses.path; } catch (_) {}
+      if (fs.existsSync(approved)) {
+        let size = 0; try { size = fs.statSync(approved).size; } catch (_) {}
+        if (size > 1024) {
+          try { fileGrants.grantExistingFile(sender.id, approved, { read: true, write: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
+          if (posesAbs) { try { const k = path.resolve(approved); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, posesAbs); } catch (_) {} }
+          try { const li = require('./xbin-project').lasInfo(approved); points = li ? li.points : null; } catch (_) {}
+          return { ok: true, path: approved, name: 'map.las', cached: true, size, points };
+        }
+      }
+      const srcSize = fs.statSync(src).size;
+      const normDir = (f) => { const r = path.resolve(f); return process.platform === 'win32' ? r.toLowerCase() : r; };
+      const sameDir = normDir(path.dirname(src)) === normDir(dir);
+      if (!sameDir && srcSize > 1024) {   // переименование в той же папке места не требует, копия — требует
+        try { const sf = fs.statfsSync(dir); const free = Number(sf.bavail) * Number(sf.bsize); if (Number.isFinite(free) && free < srcSize * 1.05) return { ok: false, error: 'no_space', message: 'Рядом с .xbin недостаточно места для map.las: нужно около ' + (srcSize / 1073741824).toFixed(1) + ' ГБ.' }; } catch (_) {}
+      }
+      let moved = false;
+      if (sameDir) { try { fs.renameSync(src, approved); moved = true; } catch (_) { moved = false; } }
+      if (!moved) {
+        tmp = approved + '.part';
+        try { fs.copyFileSync(src, tmp); fs.renameSync(tmp, approved); } catch (e) { return { ok: false, error: 'save_failed', message: 'Не удалось сохранить map.las: ' + String((e && e.message) || e) }; }
+        finally { try { if (tmp && fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); } catch (_) {} }
+      }
+      try { fileGrants.grantExistingFile(sender.id, approved, { read: true, write: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
+      if (posesAbs) { try { const k = path.resolve(approved); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, posesAbs); } catch (_) {} }
+      try { const li = require('./xbin-project').lasInfo(approved); points = li ? li.points : null; } catch (_) {}
+      return { ok: true, path: approved, name: 'map.las', size: srcSize, points, copied: !moved };
+    } catch (e) { return { ok: false, error: 'map_las_failed', message: String((e && e.message) || e) }; }
   });
   // Цвет по фото: скрытое окно с пустой страницей без скриптов (CSP default-src 'none'), contextIsolation включена,
   // nodeIntegration выключена; кадры H.264 декодирует WebCodecs в preload (recolor-host-preload.js), расчёт — recolor-core.js.
@@ -1570,16 +1625,33 @@ function registerIpc() {
     const { clouds, poses } = scanProjectFolder(root);
     if (!clouds.length) {
       // r254: родное облако Lixel (map_potree/project_data/model) — конвертируем в map.las по кнопке.
+      let pd = null; try { pd = potree2las.findPotreeDir(root); } catch (_) { pd = null; }
+      if (pd) {
+        try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+        return { ok: true, needsConvert: true, dir: root, potreeDir: pd, name: 'Lixel Studio cloud (potree)' };
+      }
+      // r255: облака нет вовсе, но в папке есть сырой .xbin и траектория — окно соберёт облако из лидара,
+      // покрасит его по фото кадров и сохранит map.las рядом с .xbin. Папку на чтение и .xbin выдаём сейчас,
+      // на запись — только будущий map.las (grantPlannedFile), сама папка на запись не открывается.
+      let xbins = [];
       try {
-        const pd = potree2las.findPotreeDir(root);
-        if (pd) {
-          try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-          return { ok: true, needsConvert: true, dir: root, potreeDir: pd, name: 'Lixel Studio cloud (potree)' };
-        }
-      } catch (_) {}
-      let hasXbin = false; try { hasXbin = fs.readdirSync(root).some(n => /\.xbin$/i.test(n)); } catch (_) {}
-      return { ok: false, error: 'no_cloud', message: hasXbin
-        ? 'В папке есть только сырые данные сканера (.xbin), облака точек нет. Положите рядом map.las со сканера или экспорт из Lixel Studio.'
+        xbins = fs.readdirSync(root).filter(n => /\.xbin$/i.test(n)).map(n => {
+          const f = path.join(root, n); let size = 0; try { if (fs.statSync(f).isFile()) size = fs.statSync(f).size; } catch (_) {}
+          return { path: f, size };
+        }).filter(x => x.size > 0).sort((x, y) => y.size - x.size);
+      } catch (_) { xbins = []; }
+      if (xbins.length && poses.length) {
+        const xbinPath = xbins[0].path, mapLas = path.join(root, 'map.las');
+        try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+        try { fileGrants.grantExistingFile(sender.id, xbinPath, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
+        try { fileGrants.grantExistingFile(sender.id, poses[0].path, { read: true }); const k = path.resolve(mapLas); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, poses[0].path); } catch (_) {}
+        const planned = grantPlannedOutput(event, mapLas);
+        return { ok: true, needsBuild: true, dir: root, xbinPath, xbinName: path.basename(xbinPath), xbinSize: xbins[0].size,
+          posesName: path.basename(poses[0].path), posesPath: poses[0].path, mapLasPath: planned || mapLas, mapLasWritable: !!planned,
+          name: path.basename(xbinPath), trajectoryName: path.basename(poses[0].path) };
+      }
+      return { ok: false, error: 'no_cloud', message: xbins.length
+        ? 'В папке только сырые данные сканера (.xbin), но не найдена траектория project_data/poses.csv — без неё облако из лидара не собрать. Положите траекторию рядом или map.las со сканера.'
         : 'В папке не найдено облако точек (LAS, LAZ, E57, PLY, PCD). Экспортируйте облако из программы сканера.' };
     }
     const cloud = clouds[0].path;

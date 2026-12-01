@@ -315,7 +315,8 @@ test('E57 частями: связка (cloud-segments, карта, план, ma
   const seg = read('cloud-segments.js'), main = read('main.js'), ov = read('cloud-overview.js'), es = read('e57-segments.js'), pkg = JSON.parse(read('package.json'));
   assert.match(seg, /ext !== '\.e57'/);
   assert.match(seg, /desc\.kind === 'e57' && desc\.e57\) require\('\.\/e57-segments'\)\.e57Fill/);
-  assert.match(main, /const seg = cloudSegments\.openSegmentSource\(abs\);\n\s+if \(seg\.ok \|\| !\/\\\.e57\$\/i\.test\(abs\)\) return seg;/);
+  assert.match(main, /const opened = cloudSegments\.openSegmentSource\(abs\);/);
+  assert.match(main, /if \(!opened\.ok\) return \{ ok: false, unsupported: true/);
   assert.match(main, /require\('\.\/e57-segments'\)\.setOrigin\(d, cachedE57\.desc\.cx, cachedE57\.desc\.cy, cachedE57\.desc\.cz\)/);
   assert.match(ov, /if \(desc\.e57\) return planSliceE57Parts/);
   assert.match(ov, /if \(desc\.e57 && Number\.isFinite\(desc\.cx\)\) return gatherE57Parts/);

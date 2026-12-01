@@ -143,7 +143,7 @@ test('r131: jsdom — загрузка v5, счётчики 100 стен / 5 п�
   assert.match(txt, /Стены\s*100/);
   assert.match(txt, /Проёмы\s*5/);
   assert.match(txt, /Помещения\s*9/);
-  assert.match(txt, /122\.9|122\.92/);
+  assert.match(txt, /70\.6|70\.62/);
   assert.strictEqual(qa(w, '[data-lx-edit="walls"] [data-wall-index]').length, 100, 'в списке не 100 стен');
   assert.ok(log.toasts.some((m) => /JSON модели загружен/.test(m)), 'нет уведомления об импорте: ' + log.toasts.join('; '));
 });

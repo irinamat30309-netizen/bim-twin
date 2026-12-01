@@ -290,6 +290,9 @@ contextBridge.exposeInMainWorld('bimAPI', {
     return () => { if (!active) return; active = false; try { ipcRenderer.removeListener('bim:xbinCloudProgress', listener); } catch (_) {} };
   },
   cancelXbinCloud: (jobId) => { if (typeof jobId === 'string' && jobId) snd('bim:cancelXbinCloud', { jobId }); },
+  // r255: папка скана без map.las и без map_potree — собранное из .xbin облако сохраняется рядом с .xbin как map.las
+  // (право записи главный процесс выдаёт только на этот файл при открытии папки сканера или .xbin)
+  saveMapLas: (p, opts) => inv('bim:xbinSaveMapLas', { path: p, xbinPath: opts && opts.xbinPath ? String(opts.xbinPath) : undefined }),
   // ревизия 36: «Раскрасить по фото камер» уже открытое облако LAS (серое облако из лидара) → «<имя>-color.las» рядом
   photoColorCloud: (p, jobId, opts) => inv('bim:photoColorCloud', { path: p, jobId, xbinPath: opts && opts.xbinPath ? String(opts.xbinPath) : undefined, posesPath: opts && opts.posesPath ? String(opts.posesPath) : undefined, projectId: opts && opts.projectId ? String(opts.projectId) : undefined }),
   onPhotoColorProgress: (jobId, callback) => {

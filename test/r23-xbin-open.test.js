@@ -93,7 +93,7 @@ test('r23: связка — выбор файла .xbin в окне, прове�
   const html = read('renderer/index.html'), app = read('renderer/app.js'), main = read('main.js'), pre = read('preload.js');
   assert.match(html, /id="modelInput"[^>]*accept="[^"]*\.xbin/);
   assert.match(app, /\/\\\.xbin\$\/i\.test\(file\.name\)[^\n]*__bimOpenXbin\(xp\)/);
-  assert.match(app, /window\.__bimOpenXbin = async function/); assert.match(app, /API\.openXbin\(p\)/); assert.match(app, /__bimOpenCloudPath\(c\.path, \{ fresh: true \}\)/);
+  assert.match(app, /window\.__bimOpenXbin = async function/); assert.match(app, /API\.openXbin\(p\)/); assert.match(app, /__bimOpenCloudPath\(c\.path, \{ fresh: true, skipPreview: true, noAllAsk: true, forceParts: true \}\)/);
   assert.match(main, /USER_PICK_EXT_ALLOW = new Set\(\[[^\]]*'\.xbin'/);
   assert.doesNotMatch(main.match(/const CLOUD_EXT_ALLOW = new Set\(\[[^\]]*\]\)/)[0], /xbin/, '.xbin не читается как облако');
   assert.match(main, /ipcMain\.handle\('bim:openXbin'[\s\S]{0,400}resolveAuthorizedFile\(event, [^\n]*new Set\(\['\.xbin'\]\)\)/);

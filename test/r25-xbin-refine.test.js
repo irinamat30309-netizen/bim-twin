@@ -151,7 +151,7 @@ test('r25: связка — опция refine в preload/main/воркере, ф
   assert.match(main, /new Worker\(unpackedWorker\('xbin-lidar-worker\.js'\), \{ workerData: \{ xbinPath: abs, posesText, outPath: target, opt \} \}\)/);
   assert.match(app, /key: 'refine', label: 'Уточнить траекторию по облаку \(точнее, дольше\)', type: 'checkbox', value: true/);
   assert.match(app, /API\.xbinBuildCloud\(p, jobId, density, \{ refine, fast(, color)?(, edge)? \}\)/);   // ревизия 143: + быстрое уточнение
-  assert.match(app, /if \(v\.src === 'lidar'\) return window\.__bimXbinCloud\(p, r, ''\);/);
+  assert.match(app, /__bimXbinCloud\(p, r, parts\.join\(' '\)/);
   assert.match(xl, /if \(o\.refine\) \{\s+const XR = require\('\.\/xbin-refine'\);/);
   assert.match(xl, /'BIM Twin xbin-lidar r25'/);
   assert.strictEqual(XL.DEF.refine, false); assert.strictEqual(XR.DEF.global, true); assert.strictEqual(XR.DEF.targetSlot, 6); assert.strictEqual(XL.DEF.imu, true); assert.strictEqual(XL.DEF.selfRadius, 0.6);

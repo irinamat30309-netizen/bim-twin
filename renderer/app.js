@@ -905,6 +905,14 @@
         }
       } catch (_) {}
       toast('Облако открыто' + (lastCloudCount ? ': ' + Number(lastCloudCount).toLocaleString('ru-RU') + ' точек' : ''));
+      // r254b: адаптивный LOD при вращении — плавные 60 FPS на больших облаках.
+      // В покое всегда 100% точек (скрин/замер/просмотр не режутся), при движении — лёгкий LOD с увеличенным сплэтом.
+      try {
+        const n = (viewer && viewer._cloudRecord && viewer._cloudRecord.loadedCount) || lastCloudCount || 0;
+        const cap = n >= 200000000 ? 20000000 : (n >= 45000000 ? 24000000 : 0);
+        if (viewer && viewer.setMotionPointCap) viewer.setMotionPointCap(cap);
+        if (viewer) { try { viewer._motionSizeScale = 1.25; } catch (_) {} }
+      } catch (_) {}
       return true;
     } catch (e) { console.warn('open cloud', e); toast('Ошибка открытия облака'); return false; }
   };
@@ -973,6 +981,14 @@
       if (!cv || !cv.ok) return false;
       return window.__bimOpenCloudPath(cv.path, { fresh: true });
     }
+    // r255: в папке нет ни облака, ни map_potree — только сырой .xbin и траектория. Собираем облако из лидара,
+    // красим его по фото кадров и сохраняем map.las рядом с .xbin (папка уже открыта пользователем через диалог).
+    if (r.needsBuild && r.xbinPath) {
+      toast('В папке только сырые данные сканера (.xbin) — собираю облако из лидара и сохраняю map.las…');
+      const built = await window.__bimOpenXbin(r.xbinPath, { mapLas: true });
+      if (!built) toast('Не удалось собрать облако из сырых данных .xbin');
+      return built;
+    }
     toast('Найдено облако ' + r.name + (r.trajectoryName ? ' и траектория ' + r.trajectoryName : ' (траектория не найдена — движущиеся объекты ищутся по времени точек)'));
     return window.__bimOpenCloudPath(r.path, { fresh: true });
   };
@@ -999,11 +1015,15 @@
     } finally { try { if (unsub) unsub(); } catch (_) {} }
   };
 
-  window.__bimOpenXbin = async function (p) {
+  window.__bimOpenXbin = async function (p, optsIn) {
     if (!API || typeof API.openXbin !== 'function') { toast('Файлы .xbin открываются в десктоп-версии'); return false; }
     let r = null; try { r = await API.openXbin(p); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { toast((r && r.message) || 'Не удалось прочитать файл .xbin'); return false; }
     const x = r.xbin || {}, kit = window.__lxKit, parts = [];
+    // r255: папка скана без map.las и без map_potree — единственный источник облака здесь .xbin + poses.csv:
+    // после сборки сохраняем map.las рядом с .xbin (если папка открыта через диалог) и открываем готовое облако.
+    const hasPotree = !!(r.potree && r.potree.root);
+    const mapLas = !!(optsIn && optsIn.mapLas) || (!r.cloud && !hasPotree);
     // r254: нет готового LAS, но есть родное облако Lixel (map_potree) — конвертируем и открываем.
     if (!r.cloud && r.potree && r.potree.root) {
       const cv = await window.__bimConvertPotree(r.potree.root);
@@ -1013,13 +1033,13 @@
     parts.push('Сканер: ' + (x.model || 'XGRIDS Lixel') + (x.lidar ? ', лидар ' + x.lidar : '') + (x.cams ? ', камер: ' + x.cams + (x.camRes ? ' (' + x.camRes + ')' : '') : '') + ', файл ' + gb(x.size || 0) + '.');
     if (r.poses && r.poses.n) parts.push('Съёмка: ' + Math.max(1, Math.round((r.poses.duration || 0) / 60)) + ' мин, путь ' + Math.round(r.poses.length || 0) + ' м (траектория ' + r.poses.name + ').');
     if (!r.cloud && x.lidarReady && r.poses && r.poses.n && typeof API.xbinBuildCloud === 'function') {   // ревизия 24: облако из сырого лидара
-      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true });
+      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true, mapLas });
     }
     if (!r.cloud) {
       const msg = parts.join(' ') + ' В папке проекта нет облака точек. В .xbin записаны сырые данные (пакеты лидара, IMU, кадры камер)' + (x.lidarReady ? ' — облако из них собирается по траектории сканера project_data/poses.csv, а её в папке проекта нет.' : ' — облако из них собирает SLAM-пересчёт в Lixel Studio.');
       // r246: готового облака нет — собираем его из сырых данных лидара автоматически (фотоцвет)
       toast('Готового облака нет — собираю облако из данных .xbin (фотоцвет)…');
-      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true });
+      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true, mapLas });
     }
     const c = r.cloud, KIND = { studio: 'экспорт Lixel Studio', realtime: 'облако реального времени со сканера', other: 'облако проекта' };
     parts.push('Облако: ' + c.name + ' — ' + (KIND[c.kind] || KIND.other) + (c.points ? ', ' + fmtMln(c.points) + ' млн точек' : '') + ', ' + gb(c.size || 0) + '.');
@@ -1035,6 +1055,27 @@
     if (ok && photo) setTimeout(() => toast('Цвет по фото камер: Автоочистка → «Цвет по фото сканера»'), 2500);
     return ok;
   };
+  // r255: автоматическая покраска собранного облака по фото кадров сканера — без диалогов, с прогрессом и отменой.
+  // Возвращает путь нового LAS или null (тогда остаётся собранное облако, как раньше).
+  async function __bimAutoPhotoColor(lasPath, xbinPath) {
+    if (!API || typeof API.photoColorCloud !== 'function') return null;
+    if (!lasPath || !/\.las$/i.test(String(lasPath))) return null;
+    const jobId = 'pcm-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    const PR = window.__lxProgress;
+    const stop = PR && PR.begin ? PR.begin('Цвет по фото камер', { onCancel: () => { try { if (API.cancelPhotoColor) API.cancelPhotoColor(jobId); } catch (_) {} } }) : null;
+    const unsub = typeof API.onPhotoColorProgress === 'function' ? API.onPhotoColorProgress(jobId, (f, lab) => { try { if (stop && stop.set) stop.set(Number(f) || 0, lab || 'Цвет по фото камер…'); } catch (_) {} }) : null;
+    let r = null;
+    try { r = await API.photoColorCloud(lasPath, jobId, { xbinPath: xbinPath || undefined }); }
+    catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
+    finally { try { if (typeof unsub === 'function') unsub(); } catch (_) {} try { if (stop) stop(); } catch (_) {} }
+    if (r && r.ok && r.path) {
+      const ph = r.photo || {};
+      toast('Цвет по фото: ' + (ph.points ? Math.round(100 * (ph.colored || 0) / ph.points) + ' % точек' : 'готово') + (ph.frames ? ', кадров ' + ph.frames : '') + ', файл ' + r.name);
+      return r.path;
+    }
+    if (r && !r.cancelled) toast('Цвет по фото не получен: ' + ((r && (r.message || r.error)) || 'ошибка'));
+    return null;
+  }
   // Ревизия 24: облако из сырого лидара .xbin (в папке проекта нет map.las / экспорта Lixel Studio, или нужно своё облако).
   // Точки лидара переводятся в координаты проекта по траектории poses.csv и калибровкам из .xbin; результат — LAS рядом с .xbin.
   window.__bimXbinCloud = async function (p, info, lead, opts) {
@@ -1085,8 +1126,31 @@
     toast('Облако из лидара: ' + fmtMln(r.points || 0) + ' млн точек' + rf + pc + eg + ', файл ' + r.name);
     // Ревизия 72: если папка проекта не выбрана, результат лёг рядом с .xbin — подсказываем, как это изменить
     if (r.inProjectFolder === false) setTimeout(() => toast('Облако сохранено рядом с .xbin. Чтобы результаты складывались в папку проекта, выберите её: Ctrl+K → «Папка проекта»'), 2600);
-    if (r.photoWarning) setTimeout(() => toast('Цвет по фото не получен: ' + r.photoWarning + '. Раскрасить: «Цвет по фото камер» на ленте или кнопка в свойствах облака'), 2500);
-    const opened = await window.__bimOpenCloudPath(r.path, { fresh: true });
+    if (r.photoWarning && !(opts && opts.mapLas)) setTimeout(() => toast('Цвет по фото не получен: ' + r.photoWarning + '. Раскрасить: «Цвет по фото камер» на ленте или кнопка в свойствах облака'), 2500);
+    // r255: папка скана без map.las и без map_potree — собранное облако (и фото-цвет к нему) остаётся рядом
+    // с .xbin как map.las: следующее открытие папки/.xbin поднимает готовое облако без пересборки и перекраски.
+    // Запись разрешена только когда папка была открыта через диалог (main выдал право на этот map.las);
+    // при любой неудаче открываем собранное облако, как раньше.
+    let openPath = r.path;
+    if (opts && opts.mapLas) {
+      let ready = r.path;
+      const colored = r.color === 'photo' || !!r.photo;   // сборка уже покрасила по фото — второй долгий проход не нужен
+      if (!colored && x.photoReady) {
+        toast('Облако собрано без цвета — крашу по фото кадров сканера…');
+        const cp = await __bimAutoPhotoColor(r.path, p);
+        if (cp) ready = cp;
+      }
+      if (typeof API.saveMapLas === 'function') {
+        let sv = null; try { sv = await API.saveMapLas(ready, { xbinPath: p }); } catch (e) { sv = { ok: false, message: String((e && e.message) || e) }; }
+        if (sv && sv.ok && sv.path) { openPath = sv.path; toast('Готовое облако сохранено рядом с .xbin: map.las'); }
+        else toast('map.las рядом с .xbin не сохранён' + ((sv && (sv.message || sv.error)) ? ' (' + (sv.message || sv.error) + ')' : '') + ' — открываю собранное облако');
+      }
+    }
+    let opened = await window.__bimOpenCloudPath(openPath, { fresh: true });
+    if (opened !== true && openPath !== r.path) {   // r255: map.las не открылся — показываем собранное облако
+      toast('Не удалось открыть map.las — открываю собранное облако');
+      opened = await window.__bimOpenCloudPath(r.path, { fresh: true });
+    }
     // ревизия 37: сразу Чистовая обработка открытого облака (форма с настройками; цвет по фото уже есть — не повторяется)
     const ext = window.__lxToolsExt && window.__lxToolsExt.ops;
     if (finish && opened === true && ext && typeof ext.opRefineScan === 'function') {

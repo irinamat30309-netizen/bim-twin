@@ -87,7 +87,7 @@ test('IPC и preload: editProject / duplicateProject с проверкой по�
   assert.match(pre, /duplicateProject: \(id, patch\) => inv\('bim:duplicateProject'/);
   // проверка полей карточки (функция из main.js без запуска Electron)
   const src = main.slice(main.indexOf('function vId('), main.indexOf('\n', main.indexOf('function vProjectCard(') + 1));
-  const fnSrc = main.slice(main.indexOf('function vProjectCard('), main.indexOf('\n}\n', main.indexOf('function vProjectCard(')) + 2);
+  const pVC = main.indexOf('function vProjectCard('); let fnSrc = ''; { const tail = main.slice(pVC); const m = tail.match(/^[\s\S]*?\r?\n\}\r?\n/); fnSrc = m ? m[0] : ''; }
   const V = new Function(src.split('\n').filter(l => /^function v(Id|Str|Patch|Args)\(/.test(l)).join('\n') + '\n' + fnSrc + '\nreturn vProjectCard;')();
   assert.deepEqual(V({ name: '  Имя ', address: 'А', status: 'done', evil: 1 }, false), { name: 'Имя', address: 'А', status: 'done' });
   assert.throws(() => V({ name: '   ' }, false), /пустое название/);
