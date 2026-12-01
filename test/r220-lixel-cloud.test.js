@@ -46,7 +46,7 @@ test('r220: профиль lixeledl — целевой вид Lixel Studio (ад
   assert.match(APP, /lixeledl: \{[^}]*edl: false/);
   assert.match(APP, /lixeledl: \{[^}]*attenuate: true/);
   assert.match(APP, /lixeledl: \{[^}]*edlRadius: 2\.2/);
-  assert.match(APP, /lixeledl: \{[^}]*bright: 1\.06/);
+  assert.match(APP, /lixeledl: \{[^}]*bright: 1\.04/);
   assert.match(APP, /lixeledl: \{[^}]*budget: 594110150/);
   assert.match(APP, /if \(prof === 'lixeledl'\) return 594110150;/);
   assert.match(APP, /if \(prof === 'lixeledl'\) \{ if \(viewer\.setAutoPointSize\) viewer\.setAutoPointSize\(true\);/);

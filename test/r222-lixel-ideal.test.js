@@ -26,10 +26,10 @@ test('r222: облако — unsharp в EDL-композите (uSharpen, гей
 
 test('r222: профиль Lixel Studio 4.0 — SSAA+ACES+unsharp, ярче и контрастнее', () => {
   assert.match(APP, /lixeledl: \{ label: 'Lixel Studio 4\.0 \(2× SSAA, ACES\)'/);
-  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.80/);
-  assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.20/);
-  assert.match(APP, /lixeledl: \{[^}]*gradeGamma: 0\.95/);
-  assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.33/);
+  assert.match(APP, /lixeledl: \{[^}]*sharpen: 0\.35/);
+  assert.match(APP, /lixeledl: \{[^}]*gradeExposure: 1\.06/);
+  assert.match(APP, /lixeledl: \{[^}]*gradeGamma: 1\.0/);
+  assert.match(APP, /lixeledl: \{[^}]*saturation: 1\.18/);
   assert.match(APP, /lixeledl: \{[^}]*ssaa: 2/);
   assert.match(APP, /if \(viewer\.setSharpen\) viewer\.setSharpen\(pr\.sharpen != null \? pr\.sharpen : 0\);/);
 });
