@@ -270,7 +270,14 @@ contextBridge.exposeInMainWorld('bimAPI', {
   pickTrajectory: () => inv('bim:pickTrajectory'),
   findXbin: (payload) => inv('bim:findXbin', payload),   // ревизия 22: файл сканера .xbin рядом с облаком (цвет по фото)
   pickXbin: () => inv('bim:pickXbin'),
-  openXbin: (p) => inv('bim:openXbin', { path: p }),   // ревизия 23: файл .xbin → облако и траектория проекта Lixel
+  openXbin: (p) => inv('bim:openXbin', { path: p }),
+  convertLixelPotree: (dir) => inv('bim:lixelPotreeToLas', { dir }),
+  onLixelPotreeProgress: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_e, payload) => { try { callback(payload); } catch (_) {} };
+    ipcRenderer.on('bim:lixelPotreeProgress', listener);
+    return () => { try { ipcRenderer.removeListener('bim:lixelPotreeProgress', listener); } catch (_) {} };
+  },   // ревизия 23: файл .xbin → облако и траектория проекта Lixel
   // ревизия 24: облако из сырого лидара .xbin (density: normal ≈ 40 млн, high ≈ 120 млн, all — все точки) с прогрессом и отменой
   // ревизия 25: opts.refine — уточнение траектории по самому облаку (точнее, дольше)
   // ревизия 36: opts.color — 'photo' (настоящий цвет по фото камер сканера) или 'gray' (яркость отражения лидара)

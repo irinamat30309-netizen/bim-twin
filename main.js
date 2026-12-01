@@ -21,6 +21,7 @@ const llm = require('./ai/llm');
 const report = require('./ai/report');
 const cloud = require('./las-node');
 const cloudSegments = require('./cloud-segments');
+const potree2las = require('./potree2las');   // r254: Lixel potree -> LAS для «папки сканера»
 const APP_CFG = require('./app-config');
 const { writePlyBinaryToDisk: writePlyBinaryToDiskImpl } = require('./pointcloud-ply-io');
 const octreeStore = require('./renderer/octree-store');
@@ -1245,8 +1246,49 @@ function registerIpc() {
         try { fileGrants.grantExistingFile(sender.id, info.poses.path, { read: true }); const k = path.resolve(info.cloud.path); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, info.poses.path); }
         catch (_) { info.poses = null; }
       }
+    } else {
+      // r254: в папке нет LAS, но есть родное облако Lixel (map_potree / project_data/model) —
+      // отдаём окну данные для авто-конвертации в map.las.
+      try {
+        const root = path.dirname(abs);
+        const pd = potree2las.findPotreeDir(root);
+        if (pd) {
+          try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+          info.potree = { dir: pd, root, out: path.join(root, 'map.las') };
+        }
+      } catch (_) {}
     }
     return Object.assign({ ok: true }, info);
+  });
+
+  // r254: конвертация родного облака Lixel (potree 2.x: metadata.oct/json + octree.bin) в LAS рядом (map.las).
+  const activePotreeJobs = new Map();
+  ipcMain.handle('bim:lixelPotreeToLas', async (event, a) => {
+    try {
+      a = a || {};
+      const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
+      const dir = path.resolve(String(a.dir || ''));
+      let pd = ''; try { pd = potree2las.findPotreeDir(dir); } catch (_) { pd = ''; }
+      if (!pd) return { ok: false, error: 'no_potree', message: 'В папке не найдено облако Lixel (map_potree / project_data/model).' };
+      let dirOk = false;
+      try { const probe = potree2las.metaPath(pd); if (probe && fileGrants.resolveExistingFile(sender.id, probe)) dirOk = true; } catch (_) {}
+      if (!dirOk) { return { ok: false, error: 'path_not_authorized', message: 'Папка не выбрана через диалог — откройте её через «Открыть папку сканера» или .xbin.' }; }
+      const out = path.join(dir, 'map.las');
+      if (fs.existsSync(out) && fs.statSync(out).size > 1024) {
+        try { fileGrants.grantExistingFile(sender.id, out, { read: true }); } catch (_) {}
+        return { ok: true, path: out, name: path.basename(out), cached: true };
+      }
+      const key = cloudJobKey(sender, 'potree2las');
+      if (activePotreeJobs.has(key)) return { ok: false, error: 'already_running' };
+      const job = { cancelled: false };
+      activePotreeJobs.set(key, job);
+      const onProgress = (f, label) => { try { if (!(sender.isDestroyed && sender.isDestroyed())) sender.send('bim:lixelPotreeProgress', { progress: f, label }); } catch (_) {} };
+      try {
+        const r = await potree2las.potreeToLas(pd, out, onProgress, job);
+        try { fileGrants.grantExistingFile(sender.id, out, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
+        return { ok: true, path: out, name: path.basename(out), points: r.points };
+      } finally { activePotreeJobs.delete(key); }
+    } catch (e) { return { ok: false, error: 'convert_failed', message: String((e && e.message) || e) }; }
   });
   // Ревизия 24: облако точек из сырого лидара .xbin (когда в папке проекта нет map.las / экспорта Lixel Studio).
   // Нужны калибровки из .xbin и траектория poses.csv проекта; результат — LAS рядом с .xbin («<имя>-lidar.las»), окну выдаётся его чтение.
@@ -1527,6 +1569,14 @@ function registerIpc() {
     const root = res.filePaths[0];
     const { clouds, poses } = scanProjectFolder(root);
     if (!clouds.length) {
+      // r254: родное облако Lixel (map_potree/project_data/model) — конвертируем в map.las по кнопке.
+      try {
+        const pd = potree2las.findPotreeDir(root);
+        if (pd) {
+          try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+          return { ok: true, needsConvert: true, dir: root, potreeDir: pd, name: 'Lixel Studio cloud (potree)' };
+        }
+      } catch (_) {}
       let hasXbin = false; try { hasXbin = fs.readdirSync(root).some(n => /\.xbin$/i.test(n)); } catch (_) {}
       return { ok: false, error: 'no_cloud', message: hasXbin
         ? 'В папке есть только сырые данные сканера (.xbin), облака точек нет. Положите рядом map.las со сканера или экспорт из Lixel Studio.'

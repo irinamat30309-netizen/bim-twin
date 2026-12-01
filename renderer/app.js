@@ -233,7 +233,7 @@
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
     // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
     // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.35, cap: 3.5, minPx: 1.2, maxPx: 3.5, motionCap: 28000000, bright: 0.95, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 1.18, gradeTone: 0.0, gradeContrast: 1.08, gradeGamma: 1.0, gradeExposure: 0.98, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.5, smoothYK: 0.15, medianR: 1, smoothPasses: 1, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.35, cap: 3.5, minPx: 1.2, maxPx: 3.5, motionCap: 0, bright: 0.95, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 1.18, gradeTone: 0.0, gradeContrast: 1.08, gradeGamma: 1.0, gradeExposure: 0.98, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.5, smoothYK: 0.15, medianR: 1, smoothPasses: 1, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -257,6 +257,11 @@
       if (viewer._softSplats !== pr.soft) { if (pr.soft) viewer.setSoftSplatsForce(true); else { viewer.setSoftSplatsForce(false); viewer._softSplats = false; } }
       // r221: SSAA профиля (2 = рендер в 2× по каждой оси с аппаратным композитом на экран).
       if (viewer.setSSAA) viewer.setSSAA(pr.ssaa != null ? pr.ssaa : 1);
+      // r254: высокий режим ставим ДО размера точки, иначе qualityMode high перебивает базу профиля.
+      if (pr.qualityMode && viewer.setQualityMode) viewer.setQualityMode(pr.qualityMode);
+      // r254: никаких срезов качества при движении — полный кадр, полный LOD.
+      try { if (viewer.setMoveSmart) viewer.setMoveSmart(false); } catch (e) {}
+      try { if (viewer.setLOD) viewer.setLOD(false); } catch (e) {}
       if (pr.fixedPx != null) {
         // r203 Lixel: фиксированный размер точки, без авто-размера и аттенюации.
         if (viewer.setAutoPointSize) viewer.setAutoPointSize(false);
@@ -283,7 +288,6 @@
       // r229: жесткие точки (без мягких круглых сплэтов) для профилей без soft — иначе «мыло»
       // r230: «идеальное качество» — высокий режим рендера: без динамического понижения разрешения
       // и без срезания точек во время вращения (раньше при прокрутке включались 60% точек и 85% разрешения).
-      if (pr.qualityMode && viewer.setQualityMode) viewer.setQualityMode(pr.qualityMode);
       // r241: во время вращения — не больше motionCap точек (60+ FPS), в покое — полный кадр
       if (viewer.setMotionPointCap) viewer.setMotionPointCap(pr.motionCap || 0);
       if (viewer.setProfileSoft) viewer.setProfileSoft(!!pr.soft);
@@ -964,16 +968,47 @@
     await ensureProjectFolder();
     let r = null; try { r = await API.pickScanFolder(); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { if (!(r && r.cancelled)) toast((r && r.message) || 'Не удалось открыть папку'); return false; }
+    if (r.needsConvert && r.dir) {
+      const cv = await window.__bimConvertPotree(r.dir);
+      if (!cv || !cv.ok) return false;
+      return window.__bimOpenCloudPath(cv.path, { fresh: true });
+    }
     toast('Найдено облако ' + r.name + (r.trajectoryName ? ' и траектория ' + r.trajectoryName : ' (траектория не найдена — движущиеся объекты ищутся по времени точек)'));
     return window.__bimOpenCloudPath(r.path, { fresh: true });
   };
   // Ревизия 23: файл .xbin (сырые данные сканера Lixel) — показывается облако проекта (экспорт Lixel Studio или map.las),
   // траектория и .xbin подключаются сами: движущиеся объекты, «Цвет по фото сканера» в Автоочистке.
+
+  // r254: авто-конвертация родного облака Lixel (potree) в LAS и открытие — для «папки сканера» и .xbin.
+  window.__bimConvertPotree = async function (dir) {
+    if (!API || typeof API.convertLixelPotree !== 'function') { toast('Конвертация облака Lixel доступна в десктоп-версии'); return null; }
+    let unsub = null;
+    try {
+      if (typeof API.onLixelPotreeProgress === 'function') unsub = API.onLixelPotreeProgress((p) => {
+        try {
+          const f = Math.max(0, Math.min(1, Number(p && p.progress) || 0));
+          toast('Lixel → LAS: ' + Math.round(f * 100) + '% ' + String((p && p.label) || ''));
+        } catch (_) {}
+      });
+    } catch (_) {}
+    try {
+      const r = await API.convertLixelPotree(dir);
+      if (!r || !r.ok) { toast((r && r.message) || 'Не удалось конвертировать облако Lixel'); return null; }
+      toast('Облако Lixel готово: ' + (r.name || 'map.las'));
+      return r;
+    } finally { try { if (unsub) unsub(); } catch (_) {} }
+  };
+
   window.__bimOpenXbin = async function (p) {
     if (!API || typeof API.openXbin !== 'function') { toast('Файлы .xbin открываются в десктоп-версии'); return false; }
     let r = null; try { r = await API.openXbin(p); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { toast((r && r.message) || 'Не удалось прочитать файл .xbin'); return false; }
     const x = r.xbin || {}, kit = window.__lxKit, parts = [];
+    // r254: нет готового LAS, но есть родное облако Lixel (map_potree) — конвертируем и открываем.
+    if (!r.cloud && r.potree && r.potree.root) {
+      const cv = await window.__bimConvertPotree(r.potree.root);
+      if (cv && cv.ok) r.cloud = { path: cv.path, name: cv.name || 'map.las', kind: 'studio', points: cv.points || 0 };
+    }
     const gb = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(1).replace('.', ',') + ' ГБ' : fmtSize(n);
     parts.push('Сканер: ' + (x.model || 'XGRIDS Lixel') + (x.lidar ? ', лидар ' + x.lidar : '') + (x.cams ? ', камер: ' + x.cams + (x.camRes ? ' (' + x.camRes + ')' : '') : '') + ', файл ' + gb(x.size || 0) + '.');
     if (r.poses && r.poses.n) parts.push('Съёмка: ' + Math.max(1, Math.round((r.poses.duration || 0) / 60)) + ' мин, путь ' + Math.round(r.poses.length || 0) + ' м (траектория ' + r.poses.name + ').');
@@ -2246,14 +2281,14 @@
     let r = null;
     // HQ-облако через Potree (LOD/EDL как в CloudCompare). Активно только если собран
     // бандл Potree И у пользователя установлен внешний PotreeConverter; иначе — обычный путь.
-    if (localPath && /\.(las|laz)$/i.test(file.name) && window.PotreeView && window.PotreeView.available && API && API.potreeStatus && API.convertPotree) {
+    if (localPath && /\.(las|laz)$/i.test(file.name) && window.PotreeView && window.PotreeView.available && API && API.potreeStatus && API.convertLixelPotree) {
       try {
         const st = await API.potreeStatus();
         if (st && st.converter) {
           const potHost = document.querySelector('.stage');
           if (potHost) {
             toast('Potree: конвертация облака (один раз)…');
-            const cv = await API.convertPotree(localPath);
+            const cv = await API.convertLixelPotree(localPath);
             if (cv && cv.ok && cv.url) {
               window.PotreeView.mount(potHost, { onExit: () => { try { potHost.style.display = 'none'; } catch (_) {} } });
               const okp = await window.PotreeView.loadPotree(cv.url);

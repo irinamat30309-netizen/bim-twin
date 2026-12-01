@@ -27,8 +27,8 @@ const path = require('node:path');
 const RGB_OFF = { 2: 20, 3: 28, 5: 28, 7: 30, 8: 30, 10: 30 };
 const T_OFF = { 1: 20, 3: 20, 4: 20, 5: 20, 6: 22, 7: 22, 8: 22, 9: 22, 10: 22 };
 
-const DEF = { window: 2.5, bucket: 2, K: 4, cell: 8, thetaMax: 1.35, thetaSharp: 0.95, dMin: 0.45, dMax: 35, depthRel: 0.04, depthRel3: 0.25, depthAbs: 0.05,
-  pilotFrames: 160, minCorr: 0.3, agree: 75, maskGrid: [40, 30], prefetch: 3, minPoints: 1000,
+const DEF = { window: 2.5, bucket: 2, K: 6, cell: 8, thetaMax: 1.60, thetaSharp: 0.95, dMin: 0.45, dMax: 200, depthRel: 0.04, depthRel3: 0.25, depthAbs: 0.05,
+  pilotFrames: 240, minCorr: 0.3, agree: 75, maskGrid: [40, 30], prefetch: 3, minPoints: 1000,
   align: true, alignPts: 8000, alignMax: 1.5, alignMin: 300,
   // r145: улучшение цвета «как в Lixel» — выключено по умолчанию (прежнее поведение для тестов);
   // в приложении (main.js) и CLI (tools/recolor-cli.js) включается opt.improve = true.
@@ -54,7 +54,7 @@ const DEF = { window: 2.5, bucket: 2, K: 4, cell: 8, thetaMax: 1.35, thetaSharp:
   dither: false,
   spatialFrame: true, spatialCell: 0.05, spatialBoost: 0.35,
   avgBest: true, avgAgree: 16,
-  denoise: true, denoiseCell: 0.02, denoiseIters: 0, denoiseEdge: 70, denoiseEdgePoint: 200, denoiseMinPts: 3, denoiseMaxPts: 60000000 };
+  denoise: true, denoiseCell: 0.02, denoiseIters: 0, denoiseEdge: 70, denoiseEdgePoint: 200, denoiseMinPts: 3, denoiseMaxPts: 600000000 };
 
 // ---- траектория с ориентацией: t,x,y,z,qx,qy,qz,qw (poses.csv Lixel) ----
 function parsePoses(text) {
