@@ -233,7 +233,7 @@
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
     // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
     // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 2.4, cap: 6.0, minPx: 1.8, maxPx: 6.0, motionCap: 28000000, bright: 1.10, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.45, nearDensity: true, saturation: 1.22, gradeTone: 0.0, gradeContrast: 1.10, gradeGamma: 1.0, gradeExposure: 1.12, sharpen: 0.35, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 1.0, smoothYK: 0.70, medianR: 2, smoothPasses: 2, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.35, cap: 3.5, minPx: 1.2, maxPx: 3.5, motionCap: 28000000, bright: 0.95, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 1.18, gradeTone: 0.0, gradeContrast: 1.08, gradeGamma: 1.0, gradeExposure: 0.98, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.5, smoothYK: 0.15, medianR: 1, smoothPasses: 1, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
