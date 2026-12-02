@@ -234,6 +234,16 @@
     // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
     // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
     lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.35, cap: 3.5, minPx: 1.2, maxPx: 3.5, motionCap: 0, bright: 0.95, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 1.18, gradeTone: 0.0, gradeContrast: 1.08, gradeGamma: 1.0, gradeExposure: 0.98, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.5, smoothYK: 0.15, medianR: 1, smoothPasses: 1, holeFill: true },
+    // r256: «Интерьер» — профиль для тёплого интерьера (кирпич, трубы, надписи «ПОЖАРНЫЙ КРАН»).
+    // Калибровка по 6 кадрам интерьера ln_amosova (2560×1440, SSAA 2×), метрики — те же, что в цветовых
+    // A/B (зажжённые пиксели sum RGB > 45): lixeledl давал яркость 48.7 / насыщенность 0.441 при том же
+    // тёплом кирпиче с пересветом спекуляров (roomC: clipped 0.36 %, hot 1.6 %), photo — 56.4 / 0.317, но
+    // мылит (detail 5.6 против 11.9 у lixeledl). Итог: ACES-тон 0.35 сжимает пересвет (clipped 0.00 %,
+    // hot ≤0.1 % на roomD/corrA) и не даёт «пережарить» кирпич; яркость 1.02 + экспозиция 1.0 + контраст
+    // 1.05 + насыщенность 0.95 — цвет естественный (sat 0.385 на corrA против 0.441/0.317), детализация
+    // выше lixeledl (detail 13.8 против 11.9). Мягкие плоские сплэты 1.8 px (cap 4.2), chroma-denoise K=0.8,
+    // медиана 3×3, дыры закрыты, SSAA 2× и высокий режим — полный кадр без срезов качества (motionCap 0).
+    interior: { label: 'Интерьер', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.8, cap: 4.2, minPx: 1.6, maxPx: 4.5, motionCap: 0, bright: 1.02, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 0.95, gradeTone: 0.35, gradeContrast: 1.05, gradeGamma: 1.0, gradeExposure: 1.0, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.8, smoothYK: 0.3, medianR: 1, smoothPasses: 1, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
@@ -363,6 +373,12 @@
         const lxe = { id: 'profileLixelEdl', ico: 'scan-eye', label: 'Lixel Studio 4.0 (2× SSAA, ACES)', size: 'lg', call: '__bimSetRenderProfile', args: ['lixeledl'], tip: 'Целевой вид по референсам Lixel Studio 4.0: 2× суперсэмплинг, 2 px точки, EDL-радиус 2.2 (EdlOutline), все точки, ACES-тон + unsharp (чёткость); DEFAULT' };
         grp.items.push(lxe); if (C.byId) C.byId.profileLixelEdl = lxe; added = true;
       }
+      // r256: «Интерьер» — тёплый интерьер (кирпич/трубы/надписи) без пересвета и пересыщения;
+      // тот же профиль включается ярлыком с BIM_RENDER_PROFILE=interior (preload → renderProfile).
+      if (!grp.items.some(function (i) { return i && i.id === 'profileInterior'; })) {
+        const iIn = { id: 'profileInterior', ico: 'home', label: 'Интерьер', size: 'lg', call: '__bimSetRenderProfile', args: ['interior'], tip: 'Интерьер: без пересвета и пересыщения (насыщенность 0.95), мягкие плоские сплэты 1.8–4.2 px, SSAA 2×, высокий режим без срезов; для тёплых подвалов/кирпича' };
+        grp.items.push(iIn); if (C.byId) C.byId.profileInterior = iIn; added = true;
+      }
       if (added) {
         const rib = window.__lxRibbon;
         if (rib && rib.build) { const cur = rib.current; rib.build(); if (cur) rib.select(cur); }
@@ -412,6 +428,8 @@
       // r225: Lixel Studio (EDL) — точка 1 px (по замечанию заказчика «размер точек 2 → 1»).
       // r227: адаптивный размер от локального шага (1 px база, до 3 px вблизи) без EDL-обводки.
       if (prof === 'lixeledl') { if (viewer.setAutoPointSize) viewer.setAutoPointSize(true); if (viewer.setPointBasePx) viewer.setPointBasePx(1.0); if (viewer.setMaxPointPx) viewer.setMaxPointPx(2.0); return; }
+      // r256: «Интерьер» — база/потолок точки берутся из профиля (иначе densityMode перебивает cap 4.2 → 4.0).
+      if (prof === 'interior') { const ip = RENDER_PROFILES.interior; if (viewer.setAutoPointSize) viewer.setAutoPointSize(true); if (viewer.setPointBasePx) viewer.setPointBasePx(ip.autoBase); if (viewer.setMaxPointPx) viewer.setMaxPointPx(ip.cap); return; }
       if (prof === 'classic') { viewer.setMaxPointPx(2.5); return; }
       if (prof === 'max') { viewer.setMaxPointPx(4.5); return; }
       const d = densityMode();
@@ -435,6 +453,7 @@
     if (prof === 'lixel') return 594110150;   // r203: Lixel-режим — все точки файла, 2 px
     if (prof === 'lixel1') return 594110150;  // r220: иначе профиль падал в VRAM-бюджет (~229M) и картинка была вдвое реже
     if (prof === 'lixeledl') return 594110150; // r220: как облако Lixel Studio — все точки файла
+    if (prof === 'interior') return 594110150; // r256: интерьер — все точки файла (175.5M), как lixeledl/photo, без VRAM-подвыборки
     if (prof === 'classic') return 300000000;
     if (prof === 'max') { try { const b = gpuBudgetPoints(0.80); if (b > 0) return Math.min(b, 2000000000); } catch (e) {} }
     if (prof === 'balanced') { try { const b = gpuBudgetPoints(0.53); if (b > 0) return Math.min(b, 2000000000); } catch (e) {} }
