@@ -233,7 +233,7 @@
     // к эталону (замеры cloudv2: speckle 0.026→0.006, ΔE белого 8.4→3.6, кирпича 15.7→8.6).
     // r227: чёткая «фотографичная» картинка без чёрной обводки: EDL выключен, unsharp без ореолов,
     // размер точки адаптивный от локального шага (база 1 px, растёт вблизи до ~3 px), меньше luma-сглаживания.
-    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.35, cap: 3.5, minPx: 1.2, maxPx: 3.5, motionCap: 0, bright: 0.95, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 1.18, gradeTone: 0.0, gradeContrast: 1.08, gradeGamma: 1.0, gradeExposure: 0.98, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.5, smoothYK: 0.15, medianR: 1, smoothPasses: 1, holeFill: true },
+    lixeledl: { label: 'Lixel Studio 4.0 (2× SSAA, ACES)', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.35, cap: 3.5, minPx: 1.2, maxPx: 3.5, motionCap: 0, bright: 0.95, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 1.18, gradeTone: 0.0, gradeContrast: 1.10, gradeGamma: 1.03, gradeExposure: 0.98, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.5, smoothYK: 0.15, medianR: 1, smoothPasses: 1, holeFill: true },
     // r256: «Интерьер» — профиль для тёплого интерьера (кирпич, трубы, надписи «ПОЖАРНЫЙ КРАН»).
     // Калибровка по 6 кадрам интерьера ln_amosova (2560×1440, SSAA 2×), метрики — те же, что в цветовых
     // A/B (зажжённые пиксели sum RGB > 45): lixeledl давал яркость 48.7 / насыщенность 0.441 при том же
@@ -243,7 +243,7 @@
     // 1.05 + насыщенность 0.95 — цвет естественный (sat 0.385 на corrA против 0.441/0.317), детализация
     // выше lixeledl (detail 13.8 против 11.9). Мягкие плоские сплэты 1.8 px (cap 4.2), chroma-denoise K=0.8,
     // медиана 3×3, дыры закрыты, SSAA 2× и высокий режим — полный кадр без срезов качества (motionCap 0).
-    interior: { label: 'Интерьер', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.8, cap: 4.2, minPx: 1.6, maxPx: 4.5, motionCap: 0, bright: 1.02, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 0.95, gradeTone: 0.35, gradeContrast: 1.05, gradeGamma: 1.0, gradeExposure: 1.0, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.8, smoothYK: 0.3, medianR: 1, smoothPasses: 1, holeFill: true },
+    interior: { label: 'Интерьер', qualityMode: 'high', soft: true, softFlat: true, ssaa: 2, autoBase: 1.6, cap: 3.6, minPx: 1.45, maxPx: 3.8, motionCap: 0, bright: 1.02, attenuate: true, density: 'photo', budget: 594110150, densityBoost: 1.25, nearDensity: true, saturation: 0.95, gradeTone: 0.35, gradeContrast: 1.08, gradeGamma: 1.03, gradeExposure: 1.0, sharpen: 0.55, edl: false, edlStrength: 1.0, edlRadius: 2.2, edlTol: 0.04, photoSmooth: true, smoothK: 0.8, smoothYK: 0.3, medianR: 1, smoothPasses: 1, holeFill: true },
     // r221 экспериментальные варианты тона для A/B (используются только capture-скриптом)
   };
   // r199: «Фото (Lixel)» — DEFAULT по итогам замеров на новом цвете: плоский энергосберегающий сплэт убирает
