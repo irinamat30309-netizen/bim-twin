@@ -304,6 +304,18 @@ contextBridge.exposeInMainWorld('bimAPI', {
   },
   cancelPhotoColor: (jobId) => { if (typeof jobId === 'string' && jobId) snd('bim:cancelPhotoColor', { jobId }); },
   pickScanFolder: () => inv('bim:pickScanFolder'),   // ревизия 19: папка проекта сканера → облако + траектория
+  // r268: свой пайплайн BIM Twin (pipeline-auto, БЕЗ Lixel) — авто-обработка папки сканера в фоне.
+  // Главный процесс сам решает, что делать (сборка/цвет/доводка), шлёт прогресс по стадиям; цвет по фото камер
+  // идёт в главном процессе (декодер WebCodecs), тяжёлые стадии — в worker_threads.
+  autoProcessFolder: (payload) => inv('bim:autoProcessFolder', payload && typeof payload === 'object' ? payload : {}),
+  onAutoScanProgress: (jobId, callback) => {
+    if (typeof jobId !== 'string' || typeof callback !== 'function' || typeof ipcRenderer.on !== 'function') return () => {};
+    const listener = (_event, payload) => { if (!payload || payload.jobId !== jobId) return; try { callback(payload.progress, payload.label, payload); } catch (_) {} };
+    ipcRenderer.on('bim:autoScanProgress', listener);
+    let active = true;
+    return () => { if (!active) return; active = false; try { ipcRenderer.removeListener('bim:autoScanProgress', listener); } catch (_) {} };
+  },
+  cancelAutoScan: (jobId) => { if (typeof jobId === 'string' && jobId) snd('bim:cancelAutoScan', { jobId }); },
   dynamicClean: (payload) => inv('bim:dynamicClean', payload),
   onDynamicCleanProgress: (jobId, callback) => {
     if (typeof jobId !== 'string' || typeof callback !== 'function' || typeof ipcRenderer.on !== 'function') return () => {};
@@ -329,7 +341,8 @@ contextBridge.exposeInMainWorld('bimAPI', {
   startBackgroundServices: () => inv('bim:startBackgroundServices'),
   onRefineScanProgress: (jobId, callback) => {
     if (typeof jobId !== 'string' || typeof callback !== 'function' || typeof ipcRenderer.on !== 'function') return () => {};
-    const listener = (_event, payload) => { if (!payload || payload.jobId !== jobId) return; try { callback(payload.progress, payload.label); } catch (_) {} };
+    // r267: третий аргумент — срок стадии (мс), чтобы карточка прогресса показывала честное «осталось»
+    const listener = (_event, payload) => { if (!payload || payload.jobId !== jobId) return; try { callback(payload.progress, payload.label, payload.etaMs); } catch (_) {} };
     ipcRenderer.on('bim:refineScanProgress', listener);
     let active = true;
     return () => { if (!active) return; active = false; try { ipcRenderer.removeListener('bim:refineScanProgress', listener); } catch (_) {} };

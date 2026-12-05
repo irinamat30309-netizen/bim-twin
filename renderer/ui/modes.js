@@ -30,7 +30,7 @@
   function begin(label, opts) {
     opts = opts || {};
     var m = progressDom(), token = ++seq, start = performance.now();
-    var frac = 0, done = false, timer = 0, reveal = 0, shownAt = 0;
+    var frac = 0, done = false, timer = 0, reveal = 0, shownAt = 0, stageEtaMs = null, stageEtaAt = 0;
     var q = function (s) { return m.querySelector(s); };
     var title = q('.lx-progress-title'), msg = q('.lx-progress-msg'), fill = q('.lx-progress-fill'), track = q('.lx-progress-track'),
       pct = q('.lx-progress-pct'), time = q('.lx-progress-time'), cancel = q('.lx-progress-cancel'), cancelLbl = cancel.querySelector('.lbl');
@@ -40,7 +40,10 @@
     m.classList.remove('open', 'leaving'); m.classList.toggle('indeterminate', true);
     R.classList.add('lx-operation-busy');
     var paint = function () {
-      var elapsed = (performance.now() - start) / 1000, eta = frac > 0.025 && frac < 1 ? elapsed * (1 - frac) / frac : null;
+      var now = performance.now(), elapsed = (now - start) / 1000;
+      // r267: если стадия сообщила свой срок (etaMs), показываем его, а не линейную экстраполяцию по общей доле.
+      // На длинном уплотнении по лидару общая доля растёт медленно, и экстраполяция врала («осталось 0:28» 35 минут).
+      var eta = stageEtaMs != null ? Math.max(0, (stageEtaMs - (now - stageEtaAt)) / 1000) : (frac > 0.025 && frac < 1 ? elapsed * (1 - frac) / frac : null);
       var p = Math.round(frac * 100);
       fill.style.width = p + '%'; pct.textContent = p + '%'; track.setAttribute('aria-valuenow', String(p));
       m.classList.toggle('indeterminate', frac <= 0.005);
@@ -59,7 +62,12 @@
     };
     var stop = function () { frac = 1; paint(); setTimeout(close, 140); };
     stop.token = token;
-    stop.set = function (f, text) { if (done) return; frac = Math.max(0, Math.min(1, Number(f) || 0)); if (text) msg.textContent = text; paint(); };
+    stop.set = function (f, text, etaMs) {
+      if (done) return; frac = Math.max(0, Math.min(1, Number(f) || 0)); if (text) msg.textContent = text;
+      if (typeof etaMs === 'number' && isFinite(etaMs) && etaMs >= 0) { stageEtaMs = etaMs; stageEtaAt = performance.now(); }
+      else if (etaMs === null) stageEtaMs = null;   // стадия без оценки срока — снова линейная экстраполяция
+      paint();
+    };
     stop.text = function (text) { if (text) msg.textContent = text; };
     stop.cancel = function () {
       // Операция сама управляет отменой (например, импорт файла): просим остановиться и ждём её завершения

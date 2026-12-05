@@ -44,7 +44,11 @@ test('r193: passEq отключается для плотных облаков �
 test('r193: ETA/прогресс — по фактическому времени плиток, fallback не в один поток', () => {
   const w = read('scan-refine-worker.js');
   assert.match(w, /meta\.stage === 'tiles'/);
-  assert.match(w, /elapsed \/ \(elapsed \+ eta\)/);
+  // r267: доля плиток считается по фактическому времени (elapsed/(elapsed+eta)), но внутри доли pRef — см. RP.mapTilesProgress
+  assert.match(w, /RP\.mapTilesProgress/);
+  const rp = read('scan-refine-parallel.js');
+  assert.match(rp, /el \/ \(el \+ eta\)/);
+  assert.match(rp, /function mapTilesProgress/);
   assert.match(w, /meta\.stage === 'prepare'/);
   assert.match(w, /send\(0\.08 \* f/);
   assert.doesNotMatch(w, /threads: 1/);

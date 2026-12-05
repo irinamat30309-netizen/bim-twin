@@ -309,29 +309,45 @@ async function densifyLas(guidePath, outPath, raw, opt, onProgress) {
     ofd = fs.openSync(outPath, 'w+');
     { const hb = Buffer.alloc(H.off); fs.readSync(gfd, hb, 0, H.off, 0); fs.writeSync(ofd, hb, 0, H.off, 0); }
     let wpos = H.off; const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    const pend = new Map(); let pendBytes = 0, tMin = Infinity, tMax = -Infinity;
+    let tMin = Infinity, tMax = -Infinity;
     const GO = o.globalOcc === false ? null : globalOcc(H.n, o.cell); let dupGlobal = 0;
-    const flushPend = () => { for (const [c, arr] of pend) fs.appendFileSync(path.join(tmp, c + '.g'), Buffer.concat(arr)); pend.clear(); pendBytes = 0; };
     const per = 1 << 18, buf = Buffer.allocUnsafe(per * rl);
-    const push = (c, a, b) => { let x = pend.get(c); if (!x) pend.set(c, x = []); x.push(Buffer.from(buf.subarray(a * rl, b * rl))); pendBytes += (b - a) * rl; };
+    // r267: раскладка опоры по отрезкам времени — буферизованные писатели на отрезок. Раньше на каждый непрерывный
+    // кусок времени (в перемешанном по времени LAS — в среднем 5 точек) делался Buffer.from, накапливался массив
+    // мелких буферов и Buffer.concat на каждый сброс 96 МБ: десятки миллионов аллокаций и копий на большом облаке.
+    // Порядок записей в каждом <отрезок>.g прежний (порядок файла опоры), поэтому результат уплотнения байт в байт тот же.
+    const writers = new Map();   // номер отрезка → { fd, buf, fill }
+    const WBS = 128 << 10, WBS_SMALL = 16 << 10;
+    const wopen = (c) => {
+      let w = writers.get(c);
+      if (w === undefined) {
+        const bs = writers.size > 2048 ? WBS_SMALL : WBS;   // очень длинная съёмка — не раздуваем память на буферы
+        w = { fd: fs.openSync(path.join(tmp, c + '.g'), 'a'), buf: Buffer.allocUnsafe(bs), fill: 0 };
+        writers.set(c, w);
+      }
+      return w;
+    };
+    const putRec = (c, off) => {
+      const w = wopen(c);
+      if (w.fill + rl > w.buf.length) { fs.writeSync(w.fd, w.buf, 0, w.fill, null); w.fill = 0; }
+      buf.copy(w.buf, w.fill, off, off + rl); w.fill += rl;
+    };
     for (let i = 0; i < H.n; i += per) {
       const c = Math.min(per, H.n - i), bytes = c * rl; let got = 0;
       while (got < bytes) { const r = fs.readSync(gfd, buf, got, bytes - got, H.off + i * rl + got); if (!r) throw new Error('файл LAS обрезан'); got += r; }
       fs.writeSync(ofd, buf, 0, bytes, wpos); wpos += bytes;
-      let s = 0, cur = null;
-      for (let q = 0; q < c; q++) {
-        const p = q * rl, t = buf.readDoubleLE(p + tOff), ch = Math.floor(t / CH);
+      for (let q = 0, p = 0; q < c; q++, p += rl) {
+        const t = buf.readDoubleLE(p + tOff), ch = Math.floor(t / CH);
         if (t < tMin) tMin = t; if (t > tMax) tMax = t;
         const x = buf.readInt32LE(p) * H.sx + H.ox, y = buf.readInt32LE(p + 4) * H.sy + H.oy, z = buf.readInt32LE(p + 8) * H.sz + H.oz;
         if (x < bb[0]) bb[0] = x; if (y < bb[1]) bb[1] = y; if (z < bb[2]) bb[2] = z; if (x > bb[3]) bb[3] = x; if (y > bb[4]) bb[4] = y; if (z > bb[5]) bb[5] = z;
         if (GO) GO.mark(x, y, z);
-        if (ch !== cur) { if (cur !== null) push(cur, s, q); cur = ch; s = q; }
+        putRec(ch, p);
       }
-      if (cur !== null) push(cur, s, c);
-      if (pendBytes > (96 << 20)) flushPend();
       prog(0.2 * (i + c) / H.n, 'Уплотнение: раскладка облака по времени…');
     }
-    flushPend();
+    for (const w of writers.values()) { if (w.fill) fs.writeSync(w.fd, w.buf, 0, w.fill, null); fs.closeSync(w.fd); }
+    writers.clear();
     const HH = { rl, rgb: H.rgb, tOff, sx: H.sx, sy: H.sy, sz: H.sz, ox: H.ox, oy: H.oy, oz: H.oz };
     const ctx = { H: HH, tmp, o };
     const st = { raw: 0, none: 0, curv: 0, far: 0, dup: 0, kept: 0, chunks: 0 }, shifts = [];

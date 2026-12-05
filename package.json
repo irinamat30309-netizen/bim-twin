@@ -112,7 +112,9 @@
       "node_modules/pdfjs-dist/standard_fonts/**",
       "xbin-refine-parallel.js",
       "xbin-refine-worker.js",
-      "xbin-imu.js"
+      "xbin-imu.js",
+      "pipeline-auto/**",
+      "potree2las.js"
     ],
     "files": [
       "main.js",
@@ -171,7 +173,9 @@
       "scan2bim-ai-server/**",
       "xbin-refine-parallel.js",
       "xbin-refine-worker.js",
-      "xbin-imu.js"
+      "xbin-imu.js",
+      "pipeline-auto/**",
+      "potree2las.js"
     ],
     "extraResources": [
       {

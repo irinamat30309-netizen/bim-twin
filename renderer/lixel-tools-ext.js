@@ -55,7 +55,7 @@
     if (busy) { toast('Идёт обработка — дождитесь завершения'); return; }
     var t = T(); busy = true;
     var stop = (t && t.beginProgress) ? t.beginProgress(label, popts) : { set: function () {}, text: function () {} };
-    function setPct(frac, lab) { try { if (stop && stop.set) stop.set(frac, lab); } catch (e) {} }
+    function setPct(frac, lab, etaMs) { try { if (stop && stop.set) stop.set(frac, lab, etaMs); } catch (e) {} }
     try { setPct(0.02, label); await work(setPct); }
     catch (e) { console.warn('tools-ext', e); toast('Ошибка: ' + (e && e.message || e)); }
     finally { busy = false; if (stop) { try { stop(); } catch (e) {} } }
@@ -567,7 +567,8 @@
     var densifyWanted = densifyReady && values.densify !== false;
     var densifyOn = densifyWanted && values.traj !== 'off' && values.traj !== 'none';
     await run('Чистовая обработка…', async function (setPct) {
-      if (api.onRefineScanProgress) stopSub = api.onRefineScanProgress(jobId, function (f, lab) { setPct(0.02 + 0.97 * f, lab || 'Обработка…'); });
+      // r267: третий аргумент — срок текущей стадии (мс): карточка показывает его вместо линейной экстраполяции по общей доле
+      if (api.onRefineScanProgress) stopSub = api.onRefineScanProgress(jobId, function (f, lab, etaMs) { setPct(0.02 + 0.97 * f, lab || 'Обработка…', etaMs); });
       try {
         res = await api.refineScan({ path: file, posesPath: posesPath, dynamic: dyn, dynOpts: DYN_LEVELS[values.level] || DYN_LEVELS.normal, dynProfile: values.dynProfile === 'exact' ? 'exact' : 'auto', noise: !!values.noise, noiseLevel: values.noiseLevel || 'strong',
           thin: !!values.thin, color: !!values.color, align: values.align !== false, colorBalance: !!values.color && values.colorBalance !== false, photo: photo, xbinPath: xbinPath, inPlace: inPlace, keepBackup: keepBackup, jobId: jobId,

@@ -995,6 +995,9 @@
     await ensureProjectFolder();
     let r = null; try { r = await API.pickScanFolder(); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { if (!(r && r.cancelled)) toast((r && r.message) || 'Не удалось открыть папку'); return false; }
+    // r268: свой пайплайн BIM Twin (БЕЗ Lixel). Сырой скан (только .xbin/poses или сырой LAS) — окно спрашивает
+    // и запускает авто-обработку: сборка/цвет по фото/доводка → map.las. Качество честно помечается «приближённо».
+    if (r.needsAuto && r.dir) return window.__bimAutoProcessFolder(r);
     if (r.needsConvert && r.dir) {
       const cv = await window.__bimConvertPotree(r.dir);
       if (!cv || !cv.ok) return false;
@@ -1008,8 +1011,75 @@
       if (!built) toast('Не удалось собрать облако из сырых данных .xbin');
       return built;
     }
-    toast('Найдено облако ' + r.name + (r.trajectoryName ? ' и траектория ' + r.trajectoryName : ' (траектория не найдена — движущиеся объекты ищутся по времени точек)'));
+    // r268: подпись качества — «1:1 (обработанные данные)» vs «приближённо (свой пайплайн BIM Twin)»
+    const ql = r.qualityLabel ? ' · ' + r.qualityLabel : '';
+    toast('Найдено облако ' + r.name + ql + (r.trajectoryName ? ' · траектория ' + r.trajectoryName : ' · траектория не найдена (движущиеся объекты ищутся по времени точек)'));
     return window.__bimOpenCloudPath(r.path, { fresh: true });
+  };
+  // r268: подтверждение и запуск авто-обработки сырого скана своим пайплайном BIM Twin (pipeline-auto, без Lixel).
+  // Главный процесс сам выполняет стадии (сборка → цвет по фото камер → чистка → уплотнение → проверка) и пишет map.las;
+  // окно показывает прогресс по стадиям с отменой и после успеха открывает готовое облако.
+  window.__bimAutoProcessFolder = async function (r) {
+    if (!API || typeof API.autoProcessFolder !== 'function') { toast('Авто-обработка доступна в десктоп-версии'); return false; }
+    r = r || {};
+    var plan = r.plan || {};
+    var steps = Array.isArray(plan.steps) ? plan.steps : [];
+    var mins = Number(plan.estimateMinutes) > 0 ? Math.round(Number(plan.estimateMinutes)) : 0;
+    var qualityLabel = r.qualityLabel || 'Приближённо (свой пайплайн BIM Twin, без Lixel)';
+    var msg = 'Сырой скан — обработать автоматически? Качество: ' + qualityLabel +
+      '. Это НЕ 1:1: приложение само соберёт облако и доведёт его своими модулями; движок Lixel не запускается.' +
+      (steps.length ? ' Этапы: ' + steps.map(function (s) { return s.label || s.id; }).join(' → ') + '.' : '') +
+      (mins ? ' Время ~' + mins + ' мин (зависит от размера скана и компьютера).' : '') +
+      (r.xbinName ? ' Сырые данные: ' + r.xbinName + (r.posesName ? ', траектория ' + r.posesName : '') + '.' : '');
+    var go = false;
+    try {
+      var kit = window.__lxKit;
+      // нативные confirm/prompt в Electron запрещены (блокируют окно) — только встроенный диалог приложения
+      if (kit && kit.ask) go = await kit.ask({ title: 'Авто-обработка папки сканера', message: msg, okLabel: 'Обработать', cancelLabel: 'Отмена', wide: true });
+      else { toast('Не удалось показать подтверждение — повторите «Папка сканера»'); go = false; }
+    } catch (e) { go = false; }
+    if (!go) return false;
+    var jobId = 'auto-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    var PR = window.__lxProgress;
+    var stop = null, unsub = null, cancelled = false, lastLabel = 'Обработка…';
+    if (PR && PR.begin) {
+      stop = PR.begin('Авто-обработка скана · приближённо (без Lixel)', {
+        onCancel: function () { cancelled = true; try { if (API.cancelAutoScan) API.cancelAutoScan(jobId); } catch (e) {} }
+      });
+    }
+    if (typeof API.onAutoScanProgress === 'function') {
+      try {
+        unsub = API.onAutoScanProgress(jobId, function (f, label, info) {
+          try {
+            if (info && info.phase === 'stage') return;   // стадии не двигают шкалу — только подписи в прогрессе
+            if (label) lastLabel = label;
+            if (stop && stop.set) stop.set(Math.max(0, Math.min(1, Number(f) || 0)), label || lastLabel);
+          } catch (e) {}
+        });
+      } catch (e) {}
+    }
+    var res = null;
+    try {
+      res = await API.autoProcessFolder({ dir: r.dir, profile: 'ideal', xbinPath: r.xbinPath || undefined, posesPath: r.posesPath || undefined, jobId: jobId });
+    } catch (e) { res = { ok: false, message: String((e && e.message) || e) }; }
+    finally {
+      try { if (typeof unsub === 'function') unsub(); } catch (e) {}
+      try { if (stop) stop(); } catch (e) {}
+    }
+    if (cancelled || (res && res.cancelled)) { toast('Авто-обработка отменена — файлы в папке скана не изменены'); return false; }
+    if (!res || !res.ok || !res.path) {
+      toast('Авто-обработка не удалась: ' + String((res && (res.message || res.error)) || 'неизвестная ошибка'));
+      return false;
+    }
+    var ql = res.qualityLabel || qualityLabel;
+    var pts = Number(res.points) || 0;
+    toast('Готово (' + ql + '): ' + (res.name || 'map.las') + (pts ? ' · ' + fmtMln(pts) + ' млн точек' : ''));
+    if (Array.isArray(res.warnings) && res.warnings.length) {
+      try { setTimeout(function () { toast(res.warnings[0]); }, 1800); } catch (e) {}
+    }
+    var opened = await window.__bimOpenCloudPath(res.path, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
+    if (!opened) toast('Облако обработано и сохранено, но не открылось: ' + res.path);
+    return opened;
   };
   // Ревизия 23: файл .xbin (сырые данные сканера Lixel) — показывается облако проекта (экспорт Lixel Studio или map.las),
   // траектория и .xbin подключаются сами: движущиеся объекты, «Цвет по фото сканера» в Автоочистке.
@@ -1029,7 +1099,7 @@
     try {
       const r = await API.convertLixelPotree(dir);
       if (!r || !r.ok) { toast((r && r.message) || 'Не удалось конвертировать облако Lixel'); return null; }
-      toast('Облако Lixel готово: ' + (r.name || 'map.las'));
+      toast('Облако Lixel готово (1:1, обработанные данные): ' + (r.name || 'map.las'));
       return r;
     } finally { try { if (unsub) unsub(); } catch (_) {} }
   };

@@ -154,6 +154,9 @@ async function refineParallel(src, dst, opt, onProgress) {
         }
       });
     }
+    // r267: перед записью заголовка/закрытием файла (сброс 8,7 ГБ на диск может занять десятки секунд) — явная подпись
+    // стадии, чтобы карточка не показывала «Обработка плиток… 100 %» во время финальной сборки LAS.
+    try { prog(0.10 + 0.90 * Math.min(1, N ? done / N : 1), 'Сборка LAS…', { stage: 'tiles', frac: 1, done: N, total: N, elapsedTilesMs: Date.now() - tTiles, etaMs: 0, prepMs: Date.now() - tPrep, threads }); } catch (_) {}
     R.finishLas(ofd, H, out, bb, wpos); fs.closeSync(ofd); ofd = null;
     const tilesMs = Date.now() - tTiles;
     return { points: N, written: out, dynamic: nDyn, noise: nNoise, moved: nMoved, recolored: nColor, tiles: tiles.length, ms: Date.now() - t0, color16: P.c16, align: P.align, colorBalance: P.colorBalance, noColor: { found: nNoC, left: nNoCL }, degrain: nGrain, threads, threadsMax: (opt._memInfo && opt._memInfo.workers) || threads, tileMax: opt.tileMax, memInfo: opt._memInfo || null, colorSimplify: opt._colorSimplify || null, stageMs, prepareMs, tilesMs, workerMs, denseProfile: opt._denseProfile || null };
@@ -163,4 +166,31 @@ async function refineParallel(src, dst, opt, onProgress) {
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
   }
 }
-module.exports = { refineParallel, pickThreads, fitTileMaxToMemory, denseCleanProfile, BYTES_PER_POINT };
+/**
+ * r267: доли прогресса чистовой обработки — чистые функции, чтобы их можно было проверить тестами и не держать
+ * арифметику в фоновом потоке. Раскладка: [0..base) — движущиеся объекты, [base..base+0.03] — подготовка,
+ * [base+0.03 .. base+(1-base)*pRef] — плитки, остаток [base+(1-base)*pRef .. 1] — уплотнение по лидару (если есть .xbin).
+ * pRef=1 — уплотнения нет (весь остаток — плитки), pRef=0.75 — уплотнение забирает последнюю четверть.
+ */
+function mapPrepareProgress(base, frac) {
+  const b = Math.max(0, Math.min(1, Number(base) || 0));
+  return b + 0.03 * Math.min(1, Math.max(0, (Number(frac) || 0) / 0.45));
+}
+function mapTilesProgress(base, pRef, elapsedMs, etaMs, frac) {
+  const b = Math.max(0, Math.min(1, Number(base) || 0)), pr = Math.max(0, Math.min(1, Number(pRef) || 0));
+  const el = Math.max(0, Number(elapsedMs) || 0), eta = Math.max(0, Number(etaMs) || 0);
+  const tf = eta > 0 ? Math.min(1, el / (el + eta)) : (Number(frac) || 0);
+  return b + (1 - b) * pr * Math.max(0, Math.min(1, tf));
+}
+function mapDensifyProgress(base, pRef, frac) {
+  const b = Math.max(0, Math.min(1, Number(base) || 0)), pr = Math.max(0, Math.min(1, Number(pRef) || 0));
+  return b + (1 - b) * (pr + (1 - pr) * Math.max(0, Math.min(1, Number(frac) || 0)));
+}
+/** Оценка остатка стадии по её доле и прошедшему времени (мс) — для честного «осталось» в карточке. */
+function etaFromFraction(frac, elapsedMs) {
+  const fr = Number(frac) || 0, el = Math.max(0, Number(elapsedMs) || 0);
+  if (!(fr > 0.02) || fr >= 1) return null;
+  return Math.round(el * (1 - fr) / fr);
+}
+module.exports = { refineParallel, pickThreads, fitTileMaxToMemory, denseCleanProfile, BYTES_PER_POINT,
+  mapPrepareProgress, mapTilesProgress, mapDensifyProgress, etaFromFraction };

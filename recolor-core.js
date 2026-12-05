@@ -54,6 +54,18 @@ const DEF = { window: 2.5, bucket: 2, K: 6, cell: 8, thetaMax: 1.60, thetaSharp:
   dither: false,
   spatialFrame: true, spatialCell: 0.05, spatialBoost: 0.35,
   avgBest: true, avgAgree: 16,
+  // r267: качество собственной покраски — согласованное многоракурсное смешивание (вместо 2 лучших взглядов),
+  // непрерывный вес по экспозиции/клиппингу/спекуляру и билинейная цветность. Включаются вместе с improve.
+  multiView: true, multiAgree: 44, expoW: true,
+  // r268: цветовое разрешение — бикубическая хрома, unsharp по яркости внутри кадра (sharpenY),
+  // субпиксельная центральность выборки (subpixW) и unsharp между видами (detailBoost).
+  // Дефолт по замерам r268: бикубическая хрома и лёгкая субпиксельная центральность нейтральны по метрикам
+  // (не портят ΔE/шум), а sharp/detail — «режим детализации» для пайплайнов, которые потом сглаживают цвет:
+  // включать осознанно (sharpenY 0.2–0.35, detailBoost 0.5–0.9), на чистовом облаке по умолчанию 0.
+  chromaBicubic: true, sharpenY: 0, subpixW: 0.35, detailBoost: 0,
+  // r267: остаточная экспозиция/ББ по кадрам — оценка gain на пробных кадрах по перекрытию соседних кадров
+  // (одни и те же ячейки сцены) и плавная коррекция всех кадров: убирает «перепады экспозиции» между кадрами.
+  frameGain: true, gainStrength: 0.2, gainClamp: 0.04,
   denoise: true, denoiseCell: 0.02, denoiseIters: 0, denoiseEdge: 70, denoiseEdgePoint: 200, denoiseMinPts: 3, denoiseMaxPts: 600000000 };
 
 // ---- траектория с ориентацией: t,x,y,z,qx,qy,qz,qw (poses.csv Lixel) ----
@@ -140,14 +152,55 @@ function scanLas(fd, H, cb, per) {
   }
 }
 
-// I420 → RGB (BT.601; limited range, если не fullRange), билинейно по яркости, цвет — по ближайшему пикселю половинного разрешения
+// I420 → RGB (BT.601; limited range, если не fullRange), билинейно по яркости и по цветности.
+// r267: цветность (U/V) интерполируется билинейно — в I420 она в половинном разрешении, и выбор «ближайшего» пикселя
+// давал 2×2 блочность и «цветную крапинку» на контрастных краях (рамы окон, кирпич); интерполяция это убирает.
 function sampleRGB(img, u, v, out) {
   const w = img.w, h = img.h; if (u < 0 || v < 0 || u > w - 1.001 || v > h - 1.001) return false;
   const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, Y = img.Y, sY = img.sY, p = y0 * sY + x0;
   const yy0 = (Y[p] * (1 - fx) + Y[p + 1] * fx) * (1 - fy) + (Y[p + sY] * (1 - fx) + Y[p + sY + 1] * fx) * fy;
   let yy = yy0;
   if (img.norm) { yy = (yy - img.norm.off) * img.norm.scale; if (yy < 0) yy = 0; else if (yy > 255) yy = 255; }
-  const q = (v >> 1) * img.sU + (u >> 1) * (img.uvStep || 1), cb = img.U[q] - 128, cr = img.V[q] - 128;
+  // r268: цветность U/V — половинного разрешения в I420. Билинейно (обычно) или бикубически (Catmull–Rom, img.cubic):
+  // вторая даёт более резкие цветовые переходы без блочности (цветовое «супер-разрешение» по хроме).
+  const uvStep = img.uvStep || 1, cw = (w + 1) >> 1, chh = (h + 1) >> 1, sU = img.sU;
+  const cx = u * 0.5 - 0.25, cy = v * 0.5 - 0.25;
+  let cxi = Math.floor(cx), cyi = Math.floor(cy), cfx = cx - cxi, cfy = cy - cyi;
+  const U = img.U, V = img.V;
+  let cb, cr;
+  if (img.cubic) {
+    // 4×4 Catmull–Rom по хроме, координаты с зажимом на края (хрома меньше кадра на 1 px)
+    const x0 = Math.max(1, Math.min(cw - 3, cxi)), y0 = Math.max(1, Math.min(chh - 3, cyi));
+    const fx = Math.max(0, Math.min(1, cfx)), fy = Math.max(0, Math.min(1, cfy));
+    const W = [[-0.5 * fx * fx * fx + fx * fx - 0.5 * fx, 1.5 * fx * fx * fx - 2.5 * fx * fx + 1, -1.5 * fx * fx * fx + 2 * fx * fx + 0.5 * fx, 0.5 * fx * fx * fx - 0.5 * fx * fx]];
+    const Wy = [[-0.5 * fy * fy * fy + fy * fy - 0.5 * fy, 1.5 * fy * fy * fy - 2.5 * fy * fy + 1, -1.5 * fy * fy * fx * 0 + -1.5 * fy * fy * fy + 2 * fy * fy + 0.5 * fy, 0.5 * fy * fy * fy - 0.5 * fy * fy]];
+    let us = 0, vs = 0;
+    for (let j = -1; j <= 2; j++) {
+      const wy = Wy[0][j + 1], row = (y0 + j) * sU;
+      let su = 0, sv = 0;
+      for (let i = -1; i <= 2; i++) { const wx = W[0][i + 1], q = row + (x0 + i) * uvStep; su += wx * U[q]; sv += wx * V[q]; }
+      us += wy * su; vs += wy * sv;
+    }
+    cb = us - 128; cr = vs - 128;
+  } else {
+    let x0 = cxi, y0 = cyi, fx = cfx, fy = cfy;
+    if (x0 < 0) { x0 = 0; fx = 0; } else if (x0 > cw - 2) { x0 = Math.max(0, cw - 2); fx = 0; }
+    if (y0 < 0) { y0 = 0; fy = 0; } else if (y0 > chh - 2) { y0 = Math.max(0, chh - 2); fy = 0; }
+    const q00 = y0 * sU + x0 * uvStep, q10 = q00 + uvStep, q01 = q00 + sU, q11 = q01 + uvStep;
+    cb = ((U[q00] * (1 - fx) + U[q10] * fx) * (1 - fy) + (U[q01] * (1 - fx) + U[q11] * fx) * fy) - 128;
+    cr = ((V[q00] * (1 - fx) + V[q10] * fx) * (1 - fy) + (V[q01] * (1 - fx) + V[q11] * fx) * fy) - 128;
+  }
+  // r268: unsharp по яркости ВНУТРИ кадра (img.sharpen) — возвращает микроконтраст, потерянный
+  // при билинейной выборке/сжатии; шум ограничивается весом q и согласованием видов на этапе смешивания.
+  if (img.sharpen) {
+    const xi = x0 | 0, yi = y0 | 0;
+    if (xi > 0 && yi > 0 && xi < w - 1 && yi < h - 1) {
+      const p0 = yi * sY + xi;
+      const lap = 4 * img.Y[p0] - img.Y[p0 - 1] - img.Y[p0 + 1] - img.Y[p0 - sY] - img.Y[p0 + sY];
+      yy += img.sharpen * lap;
+      if (yy < 0) yy = 0; else if (yy > 255) yy = 255;
+    }
+  }
   let r, g, b;
   if (img.fullRange) { r = yy + 1.402 * cr; g = yy - 0.344136 * cb - 0.714136 * cr; b = yy + 1.772 * cb; }
   else { const c = 1.164383 * (yy - 16); r = c + 1.596027 * cr; g = c - 0.391762 * cb - 0.812968 * cr; b = c + 2.017232 * cb; }
@@ -213,6 +266,67 @@ function resolveColor(qK, cK, base, K, agree, out) {
   out[0] = r / sw; out[1] = g / sw; out[2] = b2 / sw; return true;
 }
 
+// ======================= r267: качество собственной покраски =======================
+// Непрерывный вес пикселя кадра по экспозиции: пересвет (клиппинг любого канала), спекуляр и провал в тенях
+// получают пониженный вес — тогда точка берёт цвет с нормально экспонированного кадра, а не с «белого пятна».
+// Спекуляр отличается от белой панели не только яркостью, но и тем, что при клиппинге он не несёт цветовой информации.
+function expoWeight(rgb) {
+  const r = rgb[0], g = rgb[1], b = rgb[2];
+  const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+  let Y = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (Y > 255) Y = 255;
+  let w = 1;
+  if (mx >= 250) w = 0.25; else if (mx >= 242) w = 0.55;                            // клиппинг канала — цвет потерян
+  const sat = mx > 1 ? (mx - mn) / mx : 0;
+  if (mx > 205 && sat < 0.07) w *= 0.55;                                            // яркий ахроматик = спекуляр/блик стекла
+  if (mx >= 230 && sat > 0.8) w *= 0.15;                                            // яркий насыщенный пиксель = экран/светодиод/служебный оверлей
+  if (Y < 12) w *= 0.5; else if (Y < 25) w *= 0.5 + 0.5 * (Y - 12) / 13;           // провал в тенях: хрома шумная
+  return w;
+}
+// Итоговый цвет точки из K взглядов: лучший по q задаёт «опору», затем согласованные с ним взгляды усредняются
+// с весом q² · (1 − Δ/agree) · expo — так шум одиночного кадра и перепады экспозиции гасятся,
+// а чужие объекты/блики (несогласованные по цвету) не участвуют. Возвращает false, если взглядов нет.
+function blendViews(q, c, base, K, o, out) {
+  const agree = o.multiAgree > 0 ? o.multiAgree : 44;
+  const useExpo = o.expoW !== false;
+  // «опора» — не просто max q, а с учётом экспозиции цвета: клиппированный/спекулярный вид не может
+  // задать опору, даже если формально у него высокий q (раньше это тянуло точку в белое).
+  let mi = -1, mq = 0;
+  for (let k = 0; k < K; k++) {
+    const qk = q[base + k]; if (!(qk > 0)) continue;
+    const ck = c[base + k];
+    let wq = qk;
+    if (useExpo) wq *= expoWeight([ck & 255, (ck >>> 8) & 255, (ck >>> 16) & 255]);
+    if (wq > mq) { mq = wq; mi = k; }
+  }
+  if (mi < 0) return false;
+  const c0 = c[base + mi];
+  const r0 = c0 & 255, g0 = (c0 >>> 8) & 255, b0 = (c0 >>> 16) & 255;
+  let sw = 0, sr = 0, sg = 0, sb = 0, n = 0;
+  for (let k = 0; k < K; k++) {
+    const qk = q[base + k]; if (!(qk > 0)) continue;
+    const ck = c[base + k];
+    const rk = ck & 255, gk = (ck >>> 8) & 255, bk = (ck >>> 16) & 255;
+    const dd = Math.abs(rk - r0) + Math.abs(gk - g0) + Math.abs(bk - b0);
+    if (dd >= agree) continue;
+    let w = qk * qk * (1 - dd / agree);
+    if (useExpo) w *= expoWeight([rk, gk, bk]);
+    sw += w; sr += w * rk; sg += w * gk; sb += w * bk; n++;
+  }
+  if (!(sw > 0) || !n) return false;
+  let mr = sr / sw, mg = sg / sw, mb = sb / sw;
+  // r268: unsharp по цвету между видами. Каждый вид — независимый сэмпл одного и того же 3D-пункта;
+  // «опора» несёт высокочастотную деталь кадра, среднее — шумоподавление. Возвращаем mean + k·(опора − mean):
+  // деталь (микроконтраст) возвращается, а шум остаётся усреднённым. k = detailBoost (0…1.5).
+  const kd = +o.detailBoost || 0;
+  if (kd > 0) {
+    mr += kd * (r0 - mr); mg += kd * (g0 - mg); mb += kd * (b0 - mb);
+  }
+  out[0] = mr; out[1] = mg; out[2] = mb;
+  return true;
+}
+
 // ======================= r145: улучшение цвета (opt.improve) =======================
 // 1) Статистика кадра: перцентили яркости 5–95 % и средние R/G/B (для нормализации экспозиции
 //    и баланса белого ПО КАДРАМ, как в Lixel Studio; без выбросов — по гистограмме).
@@ -242,8 +356,9 @@ function frameStats(img, step) {
 }
 // 2) Подготовка кадра к основной проекции: растяжка контраста по 5–95 %, экспозиция и WB к общим
 //    целевым средним (по пробным кадрам), с ограничением усиления — без «пересвета»/«недосвета».
-function prepareFrame(img, st, target, o) {
-  if (!st) return;
+// r267: параметры нормализации кадра (вынесено из prepareFrame, чтобы тем же расчётом оценивать
+// остаточный gain кадров на пробных кадрах: frameGainPlan).
+function frameTransform(st, target, o) {
   const lim = (v, a, b) => v < a ? a : (v > b ? b : v);
   const sc = 235 / Math.max(8, st.p95 - st.p5);   // r145: p95 → 235, а не 255 — не выжигаем света
   const meanAfter = Math.max(1, (st.meanY - st.p5) * sc);
@@ -259,8 +374,68 @@ function prepareFrame(img, st, target, o) {
     gb = lim((wbTarget.meanB / sumT) / Math.max(1e-6, st.meanB / sumS), 0.85, 1.2);
     const gm = Math.cbrt(gr * gg * gb) || 1; gr /= gm; gg /= gm; gb /= gm;
   }
-  img.norm = { off: st.p5, scale: sc };
-  img.wb = [gr * exp, gg * exp, gb * exp];
+  return { off: st.p5, scale: sc, wb: [gr * exp, gg * exp, gb * exp] };
+}
+function prepareFrame(img, st, target, o) {
+  if (!st) return;
+  const t = frameTransform(st, target, o);
+  img.norm = { off: t.off, scale: t.scale };
+  img.wb = t.wb;
+}
+// r267: оценка остаточного gain кадров по ОДНИМ И ТЕМ ЖЕ 3D-точкам.
+// На этапе пробы точки каждого кадра проецируются ещё и в предыдущий пробный кадр той же камеры, поэтому
+// отношение цветов = отношение экспозиций кадров (сцена одна и та же). Медиана по тысячам точек устойчива
+// к бликам и окклюзиям. Дальше — цепочка по времени, центрирование, сглаживание, сила gainStrength и
+// ограничение ±gainClamp; итог — плавная коррекция ВСЕХ кадров (в т.ч. не пробных) по времени.
+function frameGainPlan(pairs, o) {
+  if (!pairs || !pairs.length) return null;
+  const cams = new Map(); let used = 0, maxAbs = 0, sumAbs = 0, sumN = 0;
+  const lim = +o.gainClamp || 0.12, strength = o.gainStrength != null ? Math.max(0, Math.min(1, o.gainStrength)) : 0.6;
+  for (let ri = 0; ri < pairs.length; ri++) {
+    const list = pairs[ri]; if (!list || list.length < 4) continue;
+    const n = list.length;
+    const b = [new Float64Array(n), new Float64Array(n), new Float64Array(n)];
+    for (let j = 1; j < n; j++) for (let ch = 0; ch < 3; ch++) {
+      let d = list[j].d[ch];
+      if (d > 0.35) d = 0.35; else if (d < -0.35) d = -0.35;
+      b[ch][j] = b[ch][j - 1] + d;
+    }
+    for (let ch = 0; ch < 3; ch++) {
+      let mean = 0; for (let j = 0; j < n; j++) mean += b[ch][j]; mean /= n;
+      const sm = new Float64Array(n);
+      for (let j = 0; j < n; j++) {
+        const a = Math.max(0, j - 1), z = Math.min(n - 1, j + 1);
+        let s = 0, c = 0; for (let q = a; q <= z; q++) { s += b[ch][q] - mean; c++; }
+        let v = strength * s / c;
+        if (v > lim) v = lim; else if (v < -lim) v = -lim;
+        sm[j] = v;
+      }
+      b[ch] = sm;
+    }
+    const ts = new Float64Array(n);
+    for (let j = 0; j < n; j++) ts[j] = list[j].t;
+    cams.set(ri, { t: ts, b });
+    used++;
+    for (let ch = 0; ch < 3; ch++) for (let j = 0; j < n; j++) { const abs = Math.abs(b[ch][j]); if (abs > maxAbs) maxAbs = abs; sumAbs += abs; sumN++; }
+  }
+  if (!used) return null;
+  return { cams, stats: { cams: used, frames: Math.round(sumN / 3), meanAbs: +(sumAbs / Math.max(1, sumN)).toFixed(4), maxAbs: +maxAbs.toFixed(4), strength, clamp: lim }, clamp: lim };
+}
+// gain кадра по плану: линейная интерполяция по времени внутри камеры, ограничение ±gainClamp, exp(-b)
+function frameGainAt(plan, ri, t, out) {
+  const c = plan.cams.get(ri); if (!c) return false;
+  const ts = c.t, n = ts.length; if (n < 2) return false;
+  let i;
+  if (t <= ts[0]) i = 0; else if (t >= ts[n - 1]) i = n - 2;
+  else { let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ts[m] <= t) lo = m; else hi = m; } i = lo; }
+  const dt = ts[i + 1] - ts[i]; const w = dt > 0 ? Math.max(0, Math.min(1, (t - ts[i]) / dt)) : 0;
+  const lim = plan.clamp;
+  for (let ch = 0; ch < 3; ch++) {
+    let b = c.b[ch][i] * (1 - w) + c.b[ch][i + 1] * w;
+    if (b > lim) b = lim; else if (b < -lim) b = -lim;
+    out[ch] = Math.exp(-b);
+  }
+  return true;
 }
 // 3) Локальная резкость (|лапласиан| яркости) — вес кадра на точку: резкие кадры выигрывают.
 function sharpAt(img, u, v) {
@@ -577,9 +752,12 @@ async function recolor(src, dst, a) {
     const nPilot = Math.min(o.pilotFrames, frames.length);
     const mSum = RG.map(() => new Float64Array(mgw * mgh)), mCnt = RG.map(() => new Float64Array(mgw * mgh));
     const pilotStats = [];
+    // r267: остаточный gain кадров — по одинаковым 3D-точкам, спроецированным в текущий и в предыдущий
+    // пробный кадр этой же камеры: точное соответствие пикселей даёт надёжное отношение экспозиций.
+    const prevCam = RG.map(() => null), gainPairs = RG.map(() => []);
     let corrS = 0, corrN = 0;
     {
-      const cache = new Map(); const rgb = new Float64Array(3);
+      const cache = new Map(); const rgb = new Float64Array(3), rgb2 = new Float64Array(3), uv2 = new Float64Array(3);
       const pick = []; for (let k = 0; k < nPilot; k++) pick.push(Math.min(frames.length - 1, Math.floor((k + 0.5) * frames.length / nPilot)));
       for (let k = 0; k < pick.length; k++) {
         const f = frames[pick[k]], tl = f.t - T0;
@@ -588,14 +766,46 @@ async function recolor(src, dst, a) {
         const tP = nowMs();
         const img = await a.decode(readBytes(f), f);
         tm.pilot += nowMs() - tP;
+        const gainOn = !!(o.improve && o.frameGain && o.frameNorm);
         if (o.improve && o.frameNorm) { const fst = frameStats(img); if (fst) pilotStats.push(fst); }
+        img.cubic = !!(o.improve && o.chromaBicubic);
+        img.sharpen = (o.improve && o.sharpenY) ? +o.sharpenY : 0;
         const Ls = [], Ps = [], cells = [];
         const ri = RG.indexOf(f.R);
-        projs.get(f.R)(pts, toLocal(camPose(f)), tl, o.window, (B, i, u, v) => {
+        const A0p = toLocal(camPose(f));
+        const prev = gainOn ? prevCam[ri] : null;
+        const rat = prev ? [[], [], []] : null;
+        projs.get(f.R)(pts, A0p, tl, o.window, (B, i, u, v) => {
           if (!sampleRGB(img, u, v, rgb)) return;
-          Ls.push(B.L[i]); Ps.push((rgb[0] + rgb[1]) / 2); cells.push(Math.min(mgh - 1, (v / img.h * mgh) | 0) * mgw + Math.min(mgw - 1, (u / img.w * mgw) | 0));
+          Ls.push(B.L[i]); Ps.push((rgb[0] + rgb[1]) / 2);
+          cells.push(Math.min(mgh - 1, (v / img.h * mgh) | 0) * mgw + Math.min(mgw - 1, (u / img.w * mgw) | 0));
+          if (rat) {   // тот же 3D-пиксель в предыдущем пробном кадре этой камеры → отношение экспозиции
+            const k3 = i * 3, px = B.P[k3], py = B.P[k3 + 1], pz = B.P[k3 + 2];
+            const ap = prev.A;
+            const x2 = ap[0] * px + ap[1] * py + ap[2] * pz + ap[3];
+            const y2 = ap[4] * px + ap[5] * py + ap[6] * pz + ap[7];
+            const z2 = ap[8] * px + ap[9] * py + ap[10] * pz + ap[11];
+            const dd = Math.sqrt(x2 * x2 + y2 * y2 + z2 * z2);
+            if (dd < o.dMin || dd > o.dMax) return;
+            if (z2 < dd * Math.cos(o.thetaMax)) return;
+            projectKB4(prev.R, x2, y2, z2, uv2);
+            if (!(uv2[0] >= 0 && uv2[1] >= 0 && uv2[0] < prev.R.w - 1 && uv2[1] < prev.R.h - 1)) return;
+            if (!sampleRGB(prev.img, uv2[0], uv2[1], rgb2)) return;
+            rat[0].push(Math.log((rgb[0] + 2) / (rgb2[0] + 2)));
+            rat[1].push(Math.log((rgb[1] + 2) / (rgb2[1] + 2)));
+            rat[2].push(Math.log((rgb[2] + 2) / (rgb2[2] + 2)));
+          }
         });
-        if (img.close) img.close();
+        if (gainOn) {
+          if (rat && rat[0].length >= 64) {
+            const d = [0, 0, 0];
+            for (let ch = 0; ch < 3; ch++) { const arr = rat[ch]; arr.sort((x, y) => x - y); d[ch] = arr[arr.length >> 1]; }
+            gainPairs[ri].push({ t: f.t, d });
+          }
+          const old = prevCam[ri];
+          if (old && old.img !== img && old.img.close) old.img.close();
+          prevCam[ri] = { A: A0p, R: f.R, img };
+        } else if (img.close) img.close();
         const m = Ls.length; if (m < 200) continue;
         // яркость облака ≈ a·яркость фото + b (экспозиция кадра), остаток — по ячейкам
         let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
@@ -606,6 +816,7 @@ async function recolor(src, dst, a) {
         for (let i = 0; i < m; i++) { mSum[ri][cells[i]] += Math.abs(Ls[i] - (ga * Ps[i] + gb)); mCnt[ri][cells[i]]++; }
         prog(0.08 + 0.07 * (k + 1) / pick.length, 'Цвет по фото: проверка калибровки…');
       }
+      for (const p of prevCam) if (p && p.img && p.img.close) p.img.close();
     }
     const corr = corrN ? corrS / corrN : 0;
     // r145: общие целевые средние (медианы по пробным кадрам) — к ним нормализуются все кадры
@@ -615,6 +826,9 @@ async function recolor(src, dst, a) {
       normTarget = { meanY: med(pilotStats.map(s => s.meanY)), meanR: med(pilotStats.map(s => s.meanR)),
         meanG: med(pilotStats.map(s => s.meanG)), meanB: med(pilotStats.map(s => s.meanB)) };
     }
+    // r267: план покадрового gain (экспозиция/ББ) по перекрытию пробных кадров — плавная коррекция всех кадров
+    const gainPlan = (o.improve && o.frameGain && o.frameNorm && normTarget) ? frameGainPlan(gainPairs, o) : null;
+    const gainBuf = new Float64Array(3);
     // ревизия 24: облако, собранное из лидара этого же .xbin по этой же траектории (xbin-lidar.js), совпадает с кадрами по построению,
     // а его серый цвет — отражательная способность лидара, а не яркость: корреляция с фото у него низкая (0,1–0,3) и проверкой не служит
     const fromXbinLidar = /^BIM Twin xbin-lidar/.test(H.soft || '');
@@ -661,6 +875,10 @@ async function recolor(src, dst, a) {
             if (q > mq) { mq2 = mq; mj = mi; mq = q; mi = k; } else if (q > mq2) { mq2 = q; mj = k; }
           }
           if (mi >= 0) {
+            if (o.multiView) {
+              // r267: согласованное многоракурсное усреднение (K взглядов) вместо двух лучших
+              ok = blendViews(B.q, B.c, base, K, o, out3);
+            } else {
             const c = B.c[base + mi];
             out3[0] = c & 255; out3[1] = (c >>> 8) & 255; out3[2] = (c >>> 16) & 255; ok = true;
             if (o.avgBest && mj >= 0 && mq2 >= mq * 0.6) {
@@ -672,6 +890,7 @@ async function recolor(src, dst, a) {
                 out3[1] = (out3[1] * w1 + g2 * w2) / ws;
                 out3[2] = (out3[2] * w1 + b2 * w2) / ws;
               }
+            }
             }
           }
         } else ok = resolveColor(B.q, B.c, i * K, K, o.agree, out3);
@@ -700,6 +919,11 @@ async function recolor(src, dst, a) {
       const img = await p; tm.decode += nowMs() - tWait; tm.framesDecoded++;
       const tNorm = nowMs();
       if (o.improve && o.frameNorm) { const fst = frameStats(img); if (fst) prepareFrame(img, fst, normTarget, o); }
+      // r267: остаточная экспозиция/ББ кадра — гладкая коррекция по перекрытию соседних кадров
+      if (gainPlan && img.wb && frameGainAt(gainPlan, RG.indexOf(f.R), f.t, gainBuf)) { img.wb[0] *= gainBuf[0]; img.wb[1] *= gainBuf[1]; img.wb[2] *= gainBuf[2]; }
+      // r268: режим выборки пикселей — бикубическая хрома + unsharp по яркости внутри кадра
+      img.cubic = !!(o.improve && o.chromaBicubic);
+      img.sharpen = (o.improve && o.sharpenY) ? +o.sharpenY : 0;
       tm.norm += nowMs() - tNorm;
       if (!pts.length) { if (img.close) img.close(); continue; }
       const M = masks[RG.indexOf(f.R)].M, iw = img.w, ih = img.h;
@@ -712,7 +936,7 @@ async function recolor(src, dst, a) {
         const fth = th <= cosS ? 1 : Math.max(0, (thM - th) / (thM - cosS));
         let q = mk * fth * Math.exp(-dt * dt) / Math.max(d, 0.7); if (!(q > 0)) return;
         if (o.improve && o.sharp) q *= 0.45 + 0.55 * Math.min(1, sharpAt(img, u, v) / (o.lapScale || 12));
-        if (o.improve && o.expoFix) { const yy = yAt(img, u, v); if (yy <= 6 || yy >= 250) q *= 0.3; }
+        if (o.improve && o.expoFix && !o.expoW) { const yy = yAt(img, u, v); if (yy <= 6 || yy >= 250) q *= 0.3; }
         if (inDyn) { const k3 = i * 3; if (inDyn(B.P[k3] + ox, B.P[k3 + 1] + oy, B.P[k3 + 2] + oz)) return; }
         const base = i * K; let mi = 0, mq = B.q[base];
         for (let k = 1; k < K; k++) if (B.q[base + k] < mq) { mq = B.q[base + k]; mi = k; }
@@ -727,6 +951,16 @@ async function recolor(src, dst, a) {
           if (q <= mq) return;
         } else if (q <= mq) return;
         if (!sampleRGB(img, u, v, rgb)) return;
+        // r267: непрерывный вес по экспозиции — пересвеченные/клиппированные/спекулярные и провальные пиксели
+        // почти не участвуют в итоговом цвете, точка берёт цвет с нормально экспонированного кадра
+        if (o.improve && o.expoW) q *= expoWeight(rgb);
+        // r268: субпиксельная центральность. Билинейная выборка у края пикселя смешивает 4 соседних пикселя (мыло);
+        // у центра — чистая выборка. Предпочитаем виды, где точка попала ближе к центру пикселя (резче цвет).
+        if (o.improve && o.subpixW > 0) {
+          const fxs = u - Math.floor(u), fys = v - Math.floor(v);
+          const central = (1 - 2 * Math.abs(fxs - 0.5)) * (1 - 2 * Math.abs(fys - 0.5));
+          q *= 1 - o.subpixW * (1 - central);
+        }
         B.q[base + mi] = q; B.c[base + mi] = (rgb[0] + 0.5 | 0) | ((rgb[1] + 0.5 | 0) << 8) | ((rgb[2] + 0.5 | 0) << 16); views++;
         if (sCell && (sk >= 0)) { const e = sCell.get(sk); if (!e) sCell.set(sk, { f: fi, q }); else if (q > e.q) { e.f = fi; e.q = q; } }
       });
@@ -1031,10 +1265,13 @@ async function recolor(src, dst, a) {
       filled: fillStat ? fillStat.filled : 0,
       improve: o.improve ? {
         bestView: !!o.bestView, sharp: !!o.sharp, frameNorm: !!o.frameNorm, wb: !!o.wb,
+        multiView: !!o.multiView, multiAgree: o.multiAgree, expoW: !!o.expoW,
+        chromaBicubic: !!o.chromaBicubic, sharpenY: +o.sharpenY || 0, subpixW: +o.subpixW || 0, detailBoost: +o.detailBoost || 0,
         dither: !!o.dither, spatialFrame: !!o.spatialFrame, avgBest: !!o.avgBest,
         grade: o.grade ? { gain: o.gradeGain, sat: o.gradeSat, knee: o.gradeKnee } : null,
         fill: fillStat,
         denoise: denoiseStat,
+        frameGain: gainPlan ? gainPlan.stats : null,
         normTarget: normTarget ? { y: +normTarget.meanY.toFixed(1), r: +normTarget.meanR.toFixed(1), g: +normTarget.meanG.toFixed(1), b: +normTarget.meanB.toFixed(1) } : null,
       } : null,
       timing: { readMs: tm.read, decodeMs: tm.decode, normMs: tm.norm, projectMs: tm.project, finalizeMs: tm.finalize, pilotMs: tm.pilot, fillMs: tm.fill, denoiseMs: tm.denoise, writeMs: tm.write, selectMs: tm.select, framesDecoded: tm.framesDecoded },
@@ -1049,5 +1286,5 @@ async function recolor(src, dst, a) {
   }
 }
 
-module.exports = { recolor, alignFrame, rotDeg, applyRot, lumaAt, parsePoses, poseAt, rigs, projectKB4, sampleRGB, resolveColor, makeProjector, mul4, invRigid, readHeader, DEF,
+module.exports = { recolor, alignFrame, rotDeg, applyRot, lumaAt, parsePoses, poseAt, rigs, projectKB4, sampleRGB, resolveColor, makeProjector, mul4, invRigid, readHeader, DEF, expoWeight, blendViews, frameTransform, frameGainPlan, frameGainAt,
   frameStats, prepareFrame, gradeLUT, gradeRGB, dithOff, sharpAt, yAt, smoothCellColors, denoiseReplace, selectFrames };
