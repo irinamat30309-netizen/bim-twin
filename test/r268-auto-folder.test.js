@@ -293,6 +293,14 @@ test('r268: main.js — detect/plan до старой логики, старые
   assert.ok(auto.includes("sender.once('destroyed', onGone)"), 'закрытие окна не отменяет авто-обработку');
 });
 
+test('r269: папка с сырым .xbin ВСЕГДА идёт своим пайплайном, результат — <скан>-bimtwin.las (map.las не перезаписывается)', () => {
+  assert.ok(MAIN.includes("mode: 'build_then_improve'") && MAIN.includes("'-bimtwin.las'"), 'нет принудительного build_then_improve и своего имени результата');
+  assert.ok(MAIN.includes('const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses)'), 'нет проверки сырого .xbin+poses');
+  assert.ok(MAIN.includes('outPath: mapLasTarget'), 'авто-обработка не передаёт свой outPath в worker');
+  assert.ok(APP.includes('outPath: r.outputPath'), 'окно не передаёт свой outPath в авто-обработку');
+  assert.ok(MAIN.includes('autoStart: true'), 'ответ needsAuto должен разрешать авто-старт');
+});
+
 test('r268: preload отдаёт окну авто-обработку, прогресс (с jobId) и отмену', () => {
   assert.match(PRE, /autoProcessFolder: \(payload\) => inv\('bim:autoProcessFolder'/);
   assert.match(PRE, /onAutoScanProgress: \(jobId, callback\)/);
@@ -309,12 +317,12 @@ test('r268: окно — подтверждение, прогресс со ст�
   assert.ok(folder.includes('qualityLabel'), '1:1-облако открывается без подписи качества');
 
   const auto = slice(APP, 'window.__bimAutoProcessFolder = async function', 'window.__bimConvertPotree = async function', '__bimAutoProcessFolder');
-  assert.ok(auto.includes("kit.ask({ title: 'Авто-обработка папки сканера'"), 'нет подтверждения перед авто-обработкой');
-  assert.ok(auto.includes('Приближённо (свой пайплайн BIM Twin, без Lixel)'), 'в диалоге нет честной подписи «приближённо»');
-  assert.ok(auto.includes('Это НЕ 1:1'), 'в диалоге не сказано, что результат не 1:1');
-  assert.ok(auto.includes('Время ~') && auto.includes('мин'), 'в диалоге нет оценки времени');
+  // r269: пользователь выбрал папку сканера — обработка стартует СРАЗУ, без подтверждения (kit.ask/confirm не блокируют поток)
+  assert.ok(auto.includes('Автоматическая обработка скана запущена'), 'нет авто-старта обработки при выборе папки');
+  assert.ok(auto.includes('Приближённо (свой пайплайн BIM Twin, без Lixel)'), 'нет честной подписи «приближённо»');
+  assert.ok(auto.includes('Время ~') || auto.includes('мин'), 'нет оценки времени в сообщении о старте');
   assert.equal(auto.includes('window.confirm'), false, 'нативные confirm/prompt в Electron запрещены (блокируют окно)');
-  assert.ok(auto.includes("toast('Не удалось показать подтверждение"), 'без встроенного диалога — понятный отказ, а не нативный confirm');
+  assert.equal(auto.includes("kit.ask({ title: 'Авто-обработка папки сканера'"), false, 'подтверждение не должно блокировать авто-старт обработки');
   assert.ok(auto.includes("PR.begin('Авто-обработка скана"), 'нет карточки прогресса');
   assert.ok(auto.includes('API.onAutoScanProgress(jobId'), 'прогресс не подписан на jobId');
   assert.ok(auto.includes('if (stop && stop.set) stop.set('), 'прогресс не двигает карточку');

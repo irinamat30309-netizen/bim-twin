@@ -1031,14 +1031,10 @@
       (steps.length ? ' Этапы: ' + steps.map(function (s) { return s.label || s.id; }).join(' → ') + '.' : '') +
       (mins ? ' Время ~' + mins + ' мин (зависит от размера скана и компьютера).' : '') +
       (r.xbinName ? ' Сырые данные: ' + r.xbinName + (r.posesName ? ', траектория ' + r.posesName : '') + '.' : '');
-    var go = false;
-    try {
-      var kit = window.__lxKit;
-      // нативные confirm/prompt в Electron запрещены (блокируют окно) — только встроенный диалог приложения
-      if (kit && kit.ask) go = await kit.ask({ title: 'Авто-обработка папки сканера', message: msg, okLabel: 'Обработать', cancelLabel: 'Отмена', wide: true });
-      else { toast('Не удалось показать подтверждение — повторите «Папка сканера»'); go = false; }
-    } catch (e) { go = false; }
-    if (!go) return false;
+    // r269: пользователь выбрал папку сканера — обрабатываем СРАЗУ, без вопросов.
+    // Нативные confirm/prompt запрещены; прогресс и отмена — во встроенной карточке.
+    var go = true;
+    try { toast('Автоматическая обработка скана запущена · ' + qualityLabel + (mins ? ' · ~' + mins + ' мин' : '')); } catch (e) {}
     var jobId = 'auto-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     var PR = window.__lxProgress;
     var stop = null, unsub = null, cancelled = false, lastLabel = 'Обработка…';
@@ -1060,7 +1056,7 @@
     }
     var res = null;
     try {
-      res = await API.autoProcessFolder({ dir: r.dir, profile: 'ideal', xbinPath: r.xbinPath || undefined, posesPath: r.posesPath || undefined, jobId: jobId });
+      res = await API.autoProcessFolder({ dir: r.dir, profile: 'ideal', xbinPath: r.xbinPath || undefined, posesPath: r.posesPath || undefined, outPath: r.outputPath || r.mapLasPath || undefined, mode: r.mode || undefined, jobId: jobId });
     } catch (e) { res = { ok: false, message: String((e && e.message) || e) }; }
     finally {
       try { if (typeof unsub === 'function') unsub(); } catch (e) {}

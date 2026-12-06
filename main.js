@@ -963,6 +963,8 @@ function autoScanNeedsAutoResponse(input) {
     xbinPath, xbinName: xbin && xbin.name ? String(xbin.name) : null, xbinSize: xbinBytes,
     posesPath, posesName: poses && poses.name ? String(poses.name) : null,
     mapLasPath: String((input && input.mapLasPath) || ''), mapLasWritable: !!(input && input.mapLasWritable),
+    outputPath: String((input && input.outputPath) || (input && input.mapLasPath) || ''),
+    autoStart: true,
     warnings: autoScanWarnings(det, plan)
   };
 }
@@ -1794,8 +1796,31 @@ function registerIpc() {
     try { det = PA.detect(root, { depth: 2, nearby: 'parent' }); plan = PA.plan(det, { profile: 'ideal' }); }
     catch (e) { return null; }
     if (!det || !plan) return null;
-    const kind = autoScanKind(plan);
-    const mapLas = path.join(root, 'map.las');
+    // r269: для папки с сырым .xbin+poses ВСЕГДА запускаем СВОЙ пайплайн (полная сборка всех точек .xbin),
+    // даже если в папке уже есть обработанный map.las: пользователь хочет автоматическую обработку сканера, а не импорт.
+    const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses);
+    let ownOut = null, planFor = plan;
+    if (rawReady) {
+      const xb = (det.raw && det.raw.xbin) || null;
+      const base = xb && xb.name ? String(xb.name).replace(/\.xbin$/i, '') : path.basename(root);
+      ownOut = path.join(root, base + '-bimtwin.las');
+      let st = null; try { st = fs.statSync(ownOut); } catch (_) {}
+      if (st && st.size > 0) {
+        // уже обработано нашим пайплайном ранее — открываем результат без повторной многочасовой обработки
+        try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
+        try { fileGrants.grantExistingFile(sender.id, ownOut, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
+        let traj = null; try { traj = findTrajectoryNear(ownOut); } catch (_) { traj = null; }
+        if (traj) { try { fileGrants.grantExistingFile(sender.id, traj, { read: true }); const k = path.resolve(ownOut); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, traj); } catch (_) { traj = null; } }
+        return { ok: true, auto: true, mode: 'open_ready', quality: 'approximate', qualityLabel: AUTO_SCAN_APPROX_LABEL,
+          qualityDetail: 'Ранее обработано своим пайплайном BIM Twin (без Lixel)', path: ownOut, name: path.basename(ownOut),
+          points: null, sidecar: true, ownResult: true, trajectory: traj, trajectoryName: traj ? path.basename(traj) : null,
+          plan: { mode: 'open_ready', steps: [] }, warnings: autoScanWarnings(det, plan) };
+      }
+      try { planFor = PA.plan(det, { profile: 'ideal', mode: 'build_then_improve', outPath: ownOut }); } catch (_) { planFor = plan; }
+    }
+    const kind = autoScanKind(planFor);
+    const planUse = planFor;
+    const mapLas = ownOut || path.join(root, 'map.las');
     if (kind === 'open') {
       const resp = autoScanOpenReadyResponse({ det, plan, dir: root });
       if (!resp) return null;
@@ -1836,7 +1861,7 @@ function registerIpc() {
       if (posesPath) {
         try { const k = path.resolve(mapLas); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, posesPath); } catch (_) {}
       }
-      return autoScanNeedsAutoResponse({ det, plan, dir: root, mapLasPath: planned, mapLasWritable: true });
+      return autoScanNeedsAutoResponse({ det, plan: planUse, dir: root, mapLasPath: planned, mapLasWritable: true, outputPath: mapLas });
     }
     return null;
   }
@@ -1954,7 +1979,9 @@ function registerIpc() {
     let dir = null;
     try { if (fs.statSync(dir0).isDirectory()) dir = dir0; } catch (_) {}
     if (!dir) return { ok: false, error: 'no_scan_dir', message: 'Папка скана не найдена — выберите её заново через «Открыть папку сканера».' };
-    const mapLasTarget = path.join(dir, 'map.las');
+    // r269: цель публикации — свой файл (напр. <скан>-bimtwin.las), чтобы НЕ перезаписать чужой map.las (обработанный Lixel и т.п.).
+    const outReq = String(a.outPath || a.mapLasPath || '').trim();
+    const mapLasTarget = outReq ? path.resolve(outReq) : path.join(dir, 'map.las');
     // Право записи на конкретный map.las выдано при выборе папки (grantPlannedFile) — это же и подтверждает,
     // что папку выбрал пользователь через диалог, а не произвольный путь из окна.
     if (!resolveAuthorizedOutput(event, mapLasTarget)) {
@@ -1967,7 +1994,13 @@ function registerIpc() {
     if (!PA) return { ok: false, error: 'auto_unavailable', message: 'Модуль авто-обработки (pipeline-auto) не найден в этой сборке приложения.' };
     let det = null, plan = null;
     const wantProfile = a.profile === 'speed' || a.profile === 'normal' ? a.profile : 'ideal';
-    try { det = PA.detect(dir, { depth: 2, nearby: 'parent' }); plan = PA.plan(det, { profile: wantProfile }); }
+    try {
+      det = PA.detect(dir, { depth: 2, nearby: 'parent' });
+      const planOpt = { profile: wantProfile };
+      if (a.mode && typeof a.mode === 'string') planOpt.mode = a.mode;
+      if (mapLasTarget) planOpt.outPath = mapLasTarget;
+      plan = PA.plan(det, planOpt);
+    }
     catch (e) { return { ok: false, error: 'detect_failed', message: 'Не удалось прочитать папку скана: ' + String((e && e.message) || e) }; }
     const quality = autoScanQuality(plan);
     const qualityLabel = autoScanQualityLabel(quality);
@@ -2040,7 +2073,7 @@ function registerIpc() {
           progress('pre', 0, 'Сборка облака своим пайплайном BIM Twin (без Lixel)…');
           job.onProgress = (fr, label, meta) => progress('pre', fr, label, meta);
           job.onStage = () => {};
-          const r1 = await autoScanWorkerRun(job, { profile, mode: plan.mode, pauseAtRecolor: true, pauseOutPath: preColor, verify: false, tmpDir: workDir });
+          const r1 = await autoScanWorkerRun(job, { profile, mode: plan.mode, outPath: mapLasTarget, pauseAtRecolor: true, pauseOutPath: preColor, verify: false, tmpDir: workDir });
           if (job.cancelled || (r1 && r1.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
           if (r1 && r1.ok) {
             result = r1;   // стадии цвета фактически не было — одним прогоном всё готово
@@ -2079,7 +2112,7 @@ function registerIpc() {
           progress('post', 0, 'Доводка облака: чистка, уплотнение, проверка…');
           job.onProgress = (fr, label, meta) => progress('post', fr, label, meta);
           job.onStage = () => {};
-          const r2 = await autoScanWorkerRun(job, { profile, mode: plan.mode, recolor: false, startFrom, alreadyDone: doneList, tmpDir: workDir });
+          const r2 = await autoScanWorkerRun(job, { profile, mode: plan.mode, outPath: mapLasTarget, recolor: false, startFrom, alreadyDone: doneList, tmpDir: workDir });
           if (job.cancelled || (r2 && r2.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
           if (!r2 || !r2.ok) { cleanup({ partial: true }); return failResult(r2, 'Доводка облака не удалась'); }
           result = r2;
@@ -2089,7 +2122,7 @@ function registerIpc() {
         progress('run', 0, 'Обработка скана своим пайплайном BIM Twin (без Lixel)…');
         job.onProgress = (fr, label, meta) => progress('run', fr, label, meta);
         job.onStage = () => {};
-        const r = await autoScanWorkerRun(job, { profile, mode: plan.mode });
+        const r = await autoScanWorkerRun(job, { profile, mode: plan.mode, outPath: mapLasTarget });
         if (job.cancelled || (r && r.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
         if (!r || !r.ok) { cleanup({ partial: true }); return failResult(r, 'Авто-обработка не удалась'); }
         result = r;
