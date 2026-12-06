@@ -295,7 +295,7 @@ test('r268: main.js — detect/plan до старой логики, старые
 
 test('r269: папка с сырым .xbin ВСЕГДА идёт своим пайплайном, результат — <скан>-bimtwin.las (map.las не перезаписывается)', () => {
   assert.ok(MAIN.includes("mode: 'build_then_improve'") && MAIN.includes("'-bimtwin.las'"), 'нет принудительного build_then_improve и своего имени результата');
-  assert.ok(MAIN.includes('const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses)'), 'нет проверки сырого .xbin+poses');
+  assert.ok(MAIN.includes('const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses && !det.has.processedLas && !det.has.processedPotree)'), 'нет проверки сырого .xbin+poses (r271: без обработанных данных)');
   assert.ok(MAIN.includes('outPath: mapLasTarget'), 'авто-обработка не передаёт свой outPath в worker');
   assert.ok(APP.includes('outPath: r.outputPath'), 'окно не передаёт свой outPath в авто-обработку');
   assert.ok(MAIN.includes('autoStart: true'), 'ответ needsAuto должен разрешать авто-старт');
@@ -369,4 +369,37 @@ test('r268: реальный PA.detect/plan на папке с map.las → open_
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
   }
+});
+
+// r271: приоритет качества — сырой .xbin больше не перебивает чистые обработанные облака
+test('r271: processed-облако в приоритете — rawReady только если нет processedLas/processedPotree; только .xbin → fallback needsAuto', () => {
+  // контракт: условие rawReady учитывает обработанные данные (r271: откат форсированного rebuild из r269)
+  assert.match(MAIN, /const rawReady = !!\(det\.has && det\.has\.rawXbin && det\.has\.rawPoses && !det\.has\.processedLas && !det\.has\.processedPotree\);/);
+  // контракт: при rawReady всё ещё форсируется свой пайплайн (build_then_improve) с файлом <скан>-bimtwin.las; needsAuto разрешает авто-старт
+  assert.ok(MAIN.includes("mode: 'build_then_improve'") && MAIN.includes("'-bimtwin.las'"));
+  assert.ok(MAIN.includes('autoStart: true'));
+  // поведение на реальном pipeline-auto: папка с готовым map.las → detect.processedLas=true → rawReady=false (раньше был true)
+  let PA = null;
+  try { PA = require(path.join(ROOT, 'pipeline-auto')); } catch (e) { PA = null; }
+  assert.ok(PA && typeof PA.detect === 'function' && typeof PA.plan === 'function', 'pipeline-auto не подключён');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r271-'));
+  try {
+    const hdr = Buffer.alloc(375);
+    hdr.write('LASF', 0, 'latin1');
+    hdr[24] = 1; hdr[25] = 2;
+    hdr.writeUInt16LE(227, 94); hdr.writeUInt32LE(227, 96);
+    hdr[104] = 0x02; hdr.writeUInt16LE(26, 105); hdr.writeUInt32LE(0, 107);
+    fs.writeFileSync(path.join(dir, 'map.las'), hdr);
+    const det = PA.detect(dir, { depth: 2, nearby: 'parent' });
+    assert.equal(det.has.processedLas, true, 'detect не увидел готовое облако');
+    const rawReady = !!(det.has.rawXbin && det.has.rawPoses && !det.has.processedLas && !det.has.processedPotree);
+    assert.equal(rawReady, false, 'при наличии map.las свой .xbin-пайплайн включаться не должен');
+    const plan = PA.plan(det, { profile: 'ideal' });
+    assert.equal(R.autoScanKind(plan), 'open', 'готовое обработанное облако открывается 1:1');
+    assert.equal(R.autoScanOpenReadyResponse({ det, plan, dir }).path, path.join(dir, 'map.las'));
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {} }
+  // папка только с сырым .xbin+poses (без processed) → rawReady=true → пайплайн остаётся fallback-веткой
+  const onlyRaw = { rawXbin: true, rawPoses: true, processedLas: false, processedPotree: false };
+  const rawReadyOnly = !!(onlyRaw.rawXbin && onlyRaw.rawPoses && !onlyRaw.processedLas && !onlyRaw.processedPotree);
+  assert.equal(rawReadyOnly, true, 'сырой .xbin без обработанных данных — свой пайплайн (needsAuto)');
 });

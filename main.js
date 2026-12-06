@@ -1470,7 +1470,9 @@ function registerIpc() {
       const pst = fs.statSync(info.poses.path); if (pst.size > 512 * 1024 * 1024) return { ok: false, error: 'trajectory_too_large' };
       const posesText = fs.readFileSync(info.poses.path, 'utf8');
       // Ревизия 145: для «качества как Lixel» дефолт — все точки без прореживания; «нормальная» плотность — опцией.
-      const density = Object.prototype.hasOwnProperty.call(XBIN_DENSITY, a.density) ? a.density : 'all';
+      // r272: как в r44 — по умолчанию сборка ~40 млн точек (normal). «all» (637M) даёт шумную реконструкцию,
+      // включается только явным выбором плотности пользователем.
+      const density = Object.prototype.hasOwnProperty.call(XBIN_DENSITY, a.density) ? a.density : 'normal';
       const dir = projectOutputDir(a.projectId) || path.dirname(abs), stem = path.basename(abs).replace(/\.xbin$/i, '') + '-lidar';
       cleanupStaleCloudTemp(dir);   // ревизия 37
       let target = null; for (let i = 0; i < 1000 && !target; i++) { const f = path.join(dir, stem + (i ? '-' + (i + 1) : '') + '.las'); if (!fs.existsSync(f) && !fs.existsSync(f + '.part')) target = f; }
@@ -1798,7 +1800,10 @@ function registerIpc() {
     if (!det || !plan) return null;
     // r269: для папки с сырым .xbin+poses ВСЕГДА запускаем СВОЙ пайплайн (полная сборка всех точек .xbin),
     // даже если в папке уже есть обработанный map.las: пользователь хочет автоматическую обработку сканера, а не импорт.
-    const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses);
+    // r271: приоритет КАЧЕСТВА. Если в папке есть уже обработанное облако (map.las/map-original.las/potree) —
+    // открываем его как раньше (чистая геометрия/цвет, «как Lixel»), а сырой .xbin НЕ пересобираем.
+    // Свой build_then_improve включаем только когда обработанных данных нет вовсе (fallback, приближённо).
+    const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses && !det.has.processedLas && !det.has.processedPotree);
     let ownOut = null, planFor = plan;
     if (rawReady) {
       const xb = (det.raw && det.raw.xbin) || null;
