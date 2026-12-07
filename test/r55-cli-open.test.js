@@ -11,7 +11,7 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 test('r55: облако из командной строки — разбор, выдача окну и автооткрытие', () => {
   const m = read('main.js');
   assert.match(m, /let pendingOpen = null;/, 'путь хранится на уровне модуля');
-  assert.match(m, /if \(!a \|\| a\.startsWith\('-'\) \|\| !\/\\\.\(las\|laz\|ply\|pcd\|e57\|pts\|xyz\)\$\/i\.test\(a\)\) continue;/, 'фильтр расширений облаков');
+  assert.match(m, /if \(!a \|\| a\.startsWith\('-'\) \|\| !\/\\\.\(las\|laz\|ply\|pcd\|e57\|pts\|xyz\|xbin\)\$\/i\.test\(a\)\) continue;/, 'фильтр расширений облаков');
   assert.match(m, /ipcMain\.handle\('bim:takePendingOpen'/, 'окно забирает путь через IPC');
   assert.match(m, /fileGrants\.grantExistingFile\(sender\.id, p, \{ read: true \}\)/, 'файл выдаётся окну на чтение');
   const pre = read('preload.js');

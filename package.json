@@ -113,7 +113,7 @@
       "xbin-refine-parallel.js",
       "xbin-refine-worker.js",
       "xbin-imu.js",
-      "pipeline-auto/**",
+      "pipeline-auto/**","r46-engine/**",
       "potree2las.js"
     ],
     "files": [
@@ -174,7 +174,7 @@
       "xbin-refine-parallel.js",
       "xbin-refine-worker.js",
       "xbin-imu.js",
-      "pipeline-auto/**",
+      "pipeline-auto/**","r46-engine/**",
       "potree2las.js"
     ],
     "extraResources": [

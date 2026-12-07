@@ -44,9 +44,13 @@ test('r55: «слой за стеклом» — включён по умолча
   assert.match(core, /function fixGlass\(X, n, alive, o\)/, 'функция есть');
   assert.match(core, /fixIcicles, fixGlass,/, 'экспортируется');
   assert.match(read('scan-refine-parallel.js'), /'glass'/, 'пул плиток передаёт опцию');
-  assert.match(read('main.js'), /icicles: a\.icicles === true, glass: a\.glass === true/, 'main передаёт обе опции');
+  // r274: обработка сканера — код r46, новых стадий «стекло/сосульки» (r55) в ней нет; в окно они не выводятся.
   const ui = read('renderer/lixel-tools-ext.js');
-  assert.match(ui, /key: 'glass', label: 'Убрать слой за стеклом \(отражения в окнах\)', type: 'checkbox', value: true/, 'галочка в окне, включена по умолчанию');
-  assert.match(ui, /key: 'icicles', label: 'Убрать «сосульки» под кромками навесов и окон'/, 'вторая галочка');
-  assert.match(ui, /icicles: !!values\.icicles, glass: !!values\.glass/, 'выбор окна уходит в обработку');
+  assert.equal(ui.includes("key: 'glass'"), false, 'r274: галочки «стекло» r55 в окне нет');
+  assert.equal(ui.includes("key: 'icicles'"), false, 'r274: галочки «сосульки» r55 в окне нет');
+  const main = read('main.js');
+  assert.equal(main.includes('icicles:'), false, 'r274: main не передаёт icicles');
+  assert.equal(main.includes('glass:'), false, 'r274: main не передаёт glass');
+  const core46 = read('r46-engine/scan-refine-core.js');
+  assert.equal(core46.includes('fixGlass'), false, 'в r46-движке чистовой нет стадии «стекло»');
 });

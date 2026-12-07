@@ -146,13 +146,14 @@ test('r25: повторный проход — общая карта съёмк�
 
 test('r25: связка — опция refine в preload/main/воркере, флажок и выбор облака в окне, самомаска, сборка пакета, заголовок LAS', () => {
   const pre = read('preload.js'), main = read('main.js'), app = read('renderer/app.js'), pkg = JSON.parse(read('package.json')), xl = read('xbin-lidar.js');
-  assert.match(pre, /xbinBuildCloud: \(p, jobId, density, opts\) => inv\('bim:xbinBuildCloud', \{ path: p, jobId, density, refine: !!\(opts && opts\.refine\), fast: !\(opts && opts\.fast === false\)(, color: [^}]+)? \}\)/);   // ревизия 143: + быстрое уточнение
-  assert.match(main, /refine: a\.refine === true, fast: a\.fast !== false(, edge: a\.edge !== false)? \};/);
-  assert.match(main, /new Worker\(unpackedWorker\('xbin-lidar-worker\.js'\), \{ workerData: \{ xbinPath: abs, posesText, outPath: target, opt \} \}\)/);
+  // r274: сборка .xbin — встроенный код r46 (r46-engine), опции r46: refine/color/edge; fast-уточнения в r46 нет.
+  assert.match(pre, /xbinBuildCloud: \(p, jobId, density, opts\) => inv\('bim:xbinBuildCloud', \{ path: p, jobId, density, refine: !!\(opts && opts\.refine\), color: opts && opts\.color === 'gray' \? 'gray' : 'photo', edge: !\(opts && opts\.edge === false\) \}\)/);
+  assert.match(main, /refine: a\.refine === true, edge: a\.edge !== false \};/);
+  assert.match(main, /new Worker\(r46EngineWorker\('xbin-lidar-worker\.js'\), \{ workerData: \{ xbinPath: abs, posesText, outPath: target, opt \} \}\)/);
   assert.match(app, /key: 'refine', label: 'Уточнить траекторию по облаку \(точнее, дольше\)', type: 'checkbox', value: true/);
-  assert.match(app, /API\.xbinBuildCloud\(p, jobId, density, \{ refine, fast(, color)?(, edge)? \}\)/);   // ревизия 143: + быстрое уточнение
-  // r273: сырой .xbin собирает только r46-движок (отдельное приложение); окно показывает тост и открывает r46.
-  assert.match(app, /return r46ExternalEngine\(r\)/);
+  assert.match(app, /API\.xbinBuildCloud\(p, jobId, density, \{ refine, color, edge \}\)/);
+  assert.equal(app.includes('r46ExternalEngine'), false, 'r274: редиректов в отдельное r46-приложение нет');
+  assert.match(app, /API\.xbinBuildCloud\(p, jobId, density/);
   assert.match(xl, /if \(o\.refine\) \{\s+const XR = require\('\.\/xbin-refine'\);/);
   assert.match(xl, /'BIM Twin xbin-lidar r25'/);
   assert.strictEqual(XL.DEF.refine, false); assert.strictEqual(XR.DEF.global, true); assert.strictEqual(XR.DEF.targetSlot, 6); assert.strictEqual(XL.DEF.imu, true); assert.strictEqual(XL.DEF.selfRadius, 0.6);

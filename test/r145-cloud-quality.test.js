@@ -107,11 +107,12 @@ test('r145: VOXEL-балансировка плотности (opt.balance) — 
 test('r145: дефолт — все точки без прореживания и цвет по фото камер; серая сборка — только с предупреждением', () => {
   const main = read('main.js'), app = read('renderer/app.js'), pre = read('preload.js');
   // плотность: по умолчанию all (step 1); normal — опцией
-  assert.match(main, /hasOwnProperty\.call\(XBIN_DENSITY, a\.density\) \? a\.density : 'normal'/);   // r272: как r44 — normal (40M); r273: сборка только в r46-движке
-  assert.match(main, /externalEngineResponse/);
+  assert.match(main, /hasOwnProperty\.call\(XBIN_DENSITY, a\.density\) \? a\.density : 'normal'/);   // r274: как r46 — normal (40M), сборка встроенным r46-engine
+  assert.match(main, /r46EngineWorker\('xbin-lidar-worker\.js'\)/);
+  assert.equal(/externalEngineResponse|bim-twin-r46/.test(main), false);
   assert.match(main, /density === 'all' \? info\.xbin\.size \* 1\.2/);
-  assert.match(app, /let density = 'all'/);
-  assert.match(app, /key: 'density', label: 'Плотность', type: 'select', value: 'all'/);
+  assert.match(app, /let density = 'normal'/);
+  assert.match(app, /key: 'density', label: 'Плотность', type: 'select', value: 'normal'/);
   // цвет: по умолчанию «настоящий по фото камер», если в .xbin есть камеры
   assert.match(app, /color = x\.photoReady \? 'photo' : 'gray'/);
   assert.match(pre, /color: opts && opts\.color === 'gray' \? 'gray' : 'photo'/);

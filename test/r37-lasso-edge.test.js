@@ -181,12 +181,13 @@ test('r37: предел точек после сброса видеокарты 
 test('r37: форма сборки из .xbin — фильтр краёв, Чистовая обработка сразу; понятные ошибки LAS и чистка остатков', () => {
   const app = read('renderer/app.js'), main = read('main.js'), pre = read('preload.js'), ext = read('renderer/lixel-tools-ext.js');
   assert.ok(app.includes("key: 'edge', label: 'Убрать «бахрому» у краёв и пыль в воздухе'") && app.includes("key: 'finish'"), 'поля формы');
-  assert.ok(app.includes('API.xbinBuildCloud(p, jobId, density, { refine, fast, color, edge })'), 'сборка .xbin с fast-профилем (r143) и фильтром краёв');
+  assert.ok(app.includes('API.xbinBuildCloud(p, jobId, density, { refine, color, edge })'), 'сборка .xbin с опциями r46 и фильтром краёв');
   assert.ok(app.includes("ext.opRefineScan({ title: 'Чистовая обработка нового облака', photoOff: !!r.photo"), 'цепочка Чистовой обработки');
   assert.ok(pre.includes('edge: !(opts && opts.edge === false)'));
   assert.ok(main.includes("edge: a.edge !== false };") && main.includes('edge: Number(r.edge) || 0'));
-  // r273: обработка сканера (цвет по фото .xbin, уплотнение сырым лидаром) выключена по умолчанию и ведёт в r46-движок.
-  assert.ok(ext.includes("value: 'off', options: photoOpts") && ext.includes("values.photo = 'off'; values.densify = false;") && ext.includes("message: (o.lead ? o.lead + ' ' : '') +"));
+  // r274: чистовая обработка — опции r46; новых стадий (уплотнение по сырому лидару, сосульки, стекло, тон) в окне нет.
+  assert.equal(ext.includes("key: 'densify'"), false, 'r274: уплотнения по сырому лидару в чистовой нет');
+  assert.ok(ext.includes("message: (o.lead ? o.lead + ' ' : '') +"));
   assert.ok(main.includes('function ruCloudMessage(msg, abs)') && main.includes('return ruCloudResult(result, abs);') && main.includes('Файл LAS обрезан'));
   assert.ok(main.includes('cleanupStaleCloudTemp(dir);   // ревизия 37'));
 });

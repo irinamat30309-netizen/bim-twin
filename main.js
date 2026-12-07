@@ -696,7 +696,7 @@ function createWindow() {
   // Ревизия 55: облако из командной строки (BIM Twin scan.las, «Открыть с помощью», ярлык) — окно заберёт его само
   try {
     for (const a of process.argv.slice(1)) {
-      if (!a || a.startsWith('-') || !/\.(las|laz|ply|pcd|e57|pts|xyz)$/i.test(a)) continue;
+      if (!a || a.startsWith('-') || !/\.(las|laz|ply|pcd|e57|pts|xyz|xbin)$/i.test(a)) continue;   // r274: и .xbin — запуск обработки r46 из ярлыка/«Открыть с помощью»
       try { const abs = path.resolve(a); if (fs.statSync(abs).isFile()) { pendingOpen = abs; break; } } catch (_) {}
     }
   } catch (_) {}  // v1208.2: clear stale renderer cache before loading the UI hotfix.
@@ -850,186 +850,28 @@ function isTrustedIpcEvent(event) {
   }
 }
 
-// ---- r273: обработка сканера — буквально движок r46 в отдельном приложении ----
-// Пользователь требует БУКВАЛЬНУЮ обработку сканера версии r46. Новый движок (r48+) даёт другой тон, тёплый баланс
-// белого и «кайму», поэтому 1:1 не воспроизводит r46. Обработка сырых сканов (.xbin, папка сканера) в новом приложении
-// ОТКЛЮЧЕНА: команды ведут в приложение bim-twin-r46 (ярлыки «ОБРАБОТКА-СКАНЕРА-r46.bat» / «4-ОБЛАКО-ИЗ-XBIN.bat»).
-// Импорт и просмотр уже готовых облаков (map.las / potree / LAS) не затронуты.
-const R46_ENGINE_DIRNAME = 'bim-twin-r46';
-const R46_ENGINE_MESSAGE = 'Обработка сканера выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»). Там: Импорт → «Облако из .xbin». Новое приложение показывает и импортирует готовые облака.';
-function externalEngineResponse(extra) {
-  return Object.assign({ ok: false, externalEngine: true, externalEngineApp: R46_ENGINE_DIRNAME, message: R46_ENGINE_MESSAGE }, extra || {});
-}
-// Запуск приложения r46 рядом (если папка движка есть). Любая ошибка не роняет окно: просто возвращаем причину.
-let externalEngineChild = null, externalEngineSpawnAt = 0;
-function launchExternalScanEngine() {
-  try {
-    if (process.env.BIM_TWIN_EXTERNAL_ENGINE === '0') return { launched: false, reason: 'disabled' };
-    const dir = path.join(__dirname, '..', R46_ENGINE_DIRNAME);
-    const exe = path.join(dir, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
-    if (!fs.existsSync(exe) || !fs.existsSync(path.join(dir, 'main.js'))) return { launched: false, reason: 'not_found', path: dir };
-    try { if (externalEngineChild && externalEngineChild.exitCode == null && !externalEngineChild.killed) return { launched: false, reason: 'already_running', path: dir }; } catch (_) {}
-    if (Date.now() - externalEngineSpawnAt < 10000) return { launched: false, reason: 'throttled', path: dir };
-    externalEngineSpawnAt = Date.now();
-    const cp = require('child_process');
-    const env = Object.assign({}, process.env); delete env.ELECTRON_RUN_AS_NODE;
-    const child = cp.spawn(exe, ['.', '--no-sandbox', '--external-scan-engine'], { cwd: dir, detached: true, stdio: 'ignore', env });
-    child.unref();
-    externalEngineChild = child;
-    return { launched: true, path: dir };
-  } catch (e) { return { launched: false, reason: 'spawn_failed', message: String((e && e.message) || e) }; }
-}
-
-// ---- r268: авто-обработка папки сканера своим пайплайном (pipeline-auto, БЕЗ Lixel) ----
-// Чистые функции преобразования выхода PA.detect/PA.plan в ответ IPC «Открыть папку сканера» и в шкалу прогресса.
-// Держим их на верхнем уровне (без замыканий), чтобы unit-тест test/r268-auto-folder.test.js проверял
-// «plan → ответ» без запуска Electron. Тяжёлые стадии (build/refine/fill/densify) выполняет worker_threads.
-const AUTO_SCAN_APPROX_LABEL = 'Приближённо (свой пайплайн BIM Twin, без Lixel)';
-const AUTO_SCAN_ONE_TO_ONE_LABEL = '1:1 (обработанные данные)';
-
-/** Режим плана → вид ответа окну: open (открыть готовое), convert (needsConvert), auto (needsAuto + пайплайн), fallback. */
-function autoScanKind(plan) {
-  const mode = plan && plan.mode;
-  if (mode === 'open_ready') return 'open';
-  if (mode === 'convert_ready') return 'convert';
-  if (mode === 'build_then_improve' || mode === 'colorize_existing' || mode === 'improve_existing') return 'auto';
-  return 'fallback';
-}
-/** Качество: 'one-to-one' (импорт обработанных данных как файлов) или 'approximate' (свой пайплайн). */
-function autoScanQuality(plan) {
-  const q = plan && plan.quality;
-  if (q === 'one-to-one' || q === 'approximate' || q === 'none') return q;
-  const mode = plan && plan.mode;
-  if (mode === 'open_ready' || mode === 'convert_ready') return 'one-to-one';
-  if (mode === 'build_then_improve' || mode === 'colorize_existing' || mode === 'improve_existing') return 'approximate';
-  return 'none';
-}
-/** Человеческая подпись качества для окна: «1:1 (обработанные данные)» vs «Приближённо (свой пайплайн BIM Twin, без Lixel)». */
-function autoScanQualityLabel(quality) {
-  if (quality === 'one-to-one') return AUTO_SCAN_ONE_TO_ONE_LABEL;
-  if (quality === 'approximate') return AUTO_SCAN_APPROX_LABEL;
-  return 'нет данных';
-}
-/** Шаги плана в сериализуемом виде (без функций) — для диалога подтверждения и карточки прогресса. */
-function autoScanSteps(plan) {
-  const steps = (plan && Array.isArray(plan.steps)) ? plan.steps : [];
-  return steps.map((s) => ({ id: String(s.id), label: String(s.label || s.id), needsHook: s.needsHook || null }));
-}
-/** Грубая оценка времени (~мин) для диалога: по режиму и размеру сырого .xbin (машина неизвестна — честное «~»). */
-function autoScanEstimateMinutes(mode, xbinBytes) {
-  const gb = Math.max(0, Number(xbinBytes) || 0) / 1073741824;
-  let mins;
-  if (mode === 'build_then_improve') mins = 8 + gb * 14;
-  else if (mode === 'colorize_existing') mins = 6 + gb * 10;
-  else if (mode === 'improve_existing') mins = 2 + gb * 4;
-  else mins = 1 + gb * 2;
-  return Math.max(3, Math.min(240, Math.round(mins)));
-}
-/** Предупреждения detect/plan без дублей (plan.warnings уже включает det.warnings). */
-function autoScanWarnings(det, plan) {
-  const p = plan && Array.isArray(plan.warnings) ? plan.warnings : null;
-  const src = p && p.length ? p : ((det && Array.isArray(det.warnings)) ? det.warnings : []);
-  const out = [];
-  for (const w of src) { const s = String(w == null ? '' : w).trim(); if (s && out.indexOf(s) < 0) out.push(s); }
-  return out;
-}
-/** Ответ «папка уже содержит обработанное облако map.las» — 1:1, ничего не пересчитываем. */
-function autoScanOpenReadyResponse(input) {
-  const det = (input && input.det) || {};
-  const plan = (input && input.plan) || {};
-  const ml = det.processed && det.processed.mapLas;
-  if (!ml || !ml.path) return null;
-  const quality = autoScanQuality(plan);
-  const others = Array.isArray(det.processed.otherLas) ? det.processed.otherLas.slice(0, 5) : [];
-  return {
-    ok: true, auto: true, mode: 'open_ready', quality, qualityLabel: autoScanQualityLabel(quality),
-    qualityDetail: String((quality === 'one-to-one' ? plan.qualityNote : plan.qualityLabel) || ''),
-    path: String(ml.path), name: String(ml.name || ''), size: Number(ml.size) || 0, points: ml.points || null,
-    producedBy: ml.producedBy || null, sidecar: !!ml.sidecar,
-    trajectory: (input && input.trajectory) || null, trajectoryName: (input && input.trajectoryName) || null,
-    others: others.map((o) => ({ name: o && o.name ? o.name : '', size: (o && o.size) || 0 })),
-    plan: { mode: 'open_ready', steps: autoScanSteps(plan) },
-    warnings: autoScanWarnings(det, plan)
-  };
-}
-/** Ответ «есть родное облако potree — конвертируем нашим potree2las (1:1 по точкам/цвету)»: старый needsConvert. */
-function autoScanConvertResponse(input) {
-  const det = (input && input.det) || {};
-  const plan = (input && input.plan) || {};
-  const pd = det.processed && det.processed.potree;
-  if (!pd || !pd.dir) return null;
-  const root = (input && input.dir) ? String(input.dir) : String(det.root || '');
-  const kind = pd.kind || 'potree';
-  return {
-    ok: true, needsConvert: true, mode: 'convert_ready', quality: 'one-to-one', qualityLabel: AUTO_SCAN_ONE_TO_ONE_LABEL,
-    qualityDetail: String(plan.qualityLabel || ''),
-    dir: root, potreeDir: String(pd.dir), potreeKind: kind,
-    name: kind === 'map_potree' ? 'Lixel Studio cloud (potree)' : (kind === 'project_data_model' ? 'Lixel project_data/model (potree)' : 'Potree cloud'),
-    plan: { mode: 'convert_ready', steps: autoScanSteps(plan) },
-    warnings: autoScanWarnings(det, plan)
-  };
-}
-/** Ответ «сырой скан — обработать автоматически своим пайплайном» (needsAuto + подтверждение в окне). */
-function autoScanNeedsAutoResponse(input) {
-  const det = (input && input.det) || {};
-  const plan = (input && input.plan) || {};
-  const root = (input && input.dir) ? String(input.dir) : String(det.root || '');
-  const mode = plan.mode;
-  const quality = autoScanQuality(plan);
-  const xbin = (det.raw && det.raw.xbin) || null;
-  const poses = (det.raw && det.raw.posesBest) || null;
-  const xbinPath = xbin && xbin.path ? String(xbin.path) : ((input && input.xbinPath) || null);
-  const posesPath = poses && poses.path ? String(poses.path) : ((input && input.posesPath) || null);
-  const xbinBytes = (xbin && Number(xbin.size)) || ((input && input.xbinBytes) || 0);
-  return {
-    ok: true, needsAuto: true, mode, quality, qualityLabel: autoScanQualityLabel(quality),
-    qualityDetail: String(plan.qualityLabel || ''),
-    dir: root,
-    plan: {
-      mode, profile: String(plan.profile || 'ideal'), steps: autoScanSteps(plan),
-      buildMaxPoints: Number((plan.profileOpt && plan.profileOpt.buildMaxPoints) || 0),
-      estimateMinutes: autoScanEstimateMinutes(mode, xbinBytes)
-    },
-    xbinPath, xbinName: xbin && xbin.name ? String(xbin.name) : null, xbinSize: xbinBytes,
-    posesPath, posesName: poses && poses.name ? String(poses.name) : null,
-    mapLasPath: String((input && input.mapLasPath) || ''), mapLasWritable: !!(input && input.mapLasWritable),
-    outputPath: String((input && input.outputPath) || (input && input.mapLasPath) || ''),
-    autoStart: true,
-    warnings: autoScanWarnings(det, plan)
-  };
-}
-/**
- * Доли прогресса авто-обработки: pre (сборка/конвертация до паузы на цвете) → 0…0.48,
- * recolor (цвет по фото в main.js) → 0.48…0.92, post (чистка/уплотнение/проверка) → 0.92…0.999,
- * run (один прогон без цвета) → 0…0.999. Монотонно по каждой фазе.
- */
-function autoScanProgress(plan, phase, f) {
-  const x = Math.max(0, Math.min(1, Number(f) || 0));
-  if (phase === 'done') return 1;
-  if (phase === 'run') return Math.round(0.999 * x * 1000) / 1000;
-  const steps = (plan && Array.isArray(plan.steps)) ? plan.steps : [];
-  const rec = steps.find((s) => s && s.id === 'recolor') || null;
-  const recFrom = rec && Number.isFinite(rec.from) ? Math.max(0, Math.min(1, rec.from)) : 1;
-  const recTo = rec && Number.isFinite(rec.to) ? Math.max(recFrom, Math.min(1, rec.to)) : 1;
-  if (phase === 'pre') return recFrom > 0.001 ? Math.round(0.48 * Math.min(1, x / recFrom) * 1000) / 1000 : 0;
-  if (phase === 'recolor') return Math.round((0.48 + 0.44 * x) * 1000) / 1000;
-  if (phase === 'post') {
-    const rest = recTo < 0.999 ? Math.max(0, Math.min(1, (x - recTo) / (1 - recTo))) : x;
-    return Math.round((0.92 + 0.079 * rest) * 1000) / 1000;
+// ---- r274: обработка сканера — буквальный код r46 внутри этого приложения ----
+// Пользователь требует БУКВАЛЬНУЮ обработку сканера из версии r46. Код обработки r46 (сборка облака из сырого
+// лидара .xbin, цвет по фото кадров, чистовая обработка) скопирован БЕЗ ИЗМЕНЕНИЙ в каталог r46-engine/ рядом
+// с main.js и запускается здесь же, в этом приложении. Отдельного приложения версии r46 и редиректов в него нет.
+// Новый пайплайн обработки сканера (pipeline-auto, densify/outlier/colorDenoise/sharpen) в пути сканера не участвует.
+const R46_ENGINE_DIR = path.join(__dirname, 'r46-engine');
+function r46Engine(name) { return path.join(R46_ENGINE_DIR, String(name)); }
+function r46EngineRequire(name) { return require(r46Engine(name)); }
+// worker_threads не грузят код из app.asar — в сборке r46-engine распакован (build.asarUnpack), в dev-запуске путь обычный.
+function r46EngineWorker(name) {
+  const rel = path.join('r46-engine', String(name));
+  let p = path.join(__dirname, rel);
+  if (process.versions && process.versions.electron && process.resourcesPath) {
+    const u = path.join(process.resourcesPath, 'app.asar.unpacked', rel);
+    try { if (fs.existsSync(u)) p = u; } catch (_) {}
   }
-  return Math.round(0.999 * x * 1000) / 1000;
+  return p;
 }
-/** Ошибка авто-обработки → понятный ответ окну (в т.ч. когда worker вернул {ok:false}). */
-function autoScanFailureResponse(result, fallbackMessage) {
-  const r = result && typeof result === 'object' ? result : {};
-  const error = String(r.error || 'auto_failed');
-  const message = String(r.message || r.error || fallbackMessage || 'Авто-обработка не удалась');
-  return { ok: false, error, message };
-}
-/** Отмена авто-обработки (кнопка «Отмена»/закрытие окна) — единый ответ во всех фазах. */
-function autoScanCancelledResponse(warnings) {
-  return { ok: false, cancelled: true, error: 'cancelled', message: 'Авто-обработка отменена', warnings: Array.isArray(warnings) ? warnings.slice() : [] };
-}
+
+// r274: чистые функции своего авто-пайплайна папки сканера (r268) удалены вместе с самой авто-обработкой:
+// обработка сканера — встроенный код r46 (r46-engine), готовые облака открываются 1:1. Ниже — registerIpc.
+
 
 function registerIpc() {
   const activeCloudParseJobs = new Map();
@@ -1480,8 +1322,9 @@ function registerIpc() {
       } finally { activePotreeJobs.delete(key); }
     } catch (e) { return { ok: false, error: 'convert_failed', message: String((e && e.message) || e) }; }
   });
-  // Ревизия 24: облако точек из сырого лидара .xbin (когда в папке проекта нет map.las / экспорта Lixel Studio).
-  // Нужны калибровки из .xbin и траектория poses.csv проекта; результат — LAS рядом с .xbin («<имя>-lidar.las»), окну выдаётся его чтение.
+  // r274: облако точек из сырого лидара .xbin — БУКВАЛЬНО код r46: сборка r46-engine/xbin-lidar-worker.js
+  // (r46 xbin-lidar.js, 40M normal + edge), затем цвет по фото кадров камер кодом r46 (r46 recolor-core.js
+  // в скрытом окне r46-engine/recolor-host.html). Прогресс/отмена — текущие каналы окна bim:xbinCloudProgress.
   const activeXbinCloudJobs = new Map();
   const XBIN_DENSITY = { normal: 40e6, high: 120e6, all: 0 };
   ipcMain.handle('bim:xbinBuildCloud', async (event, a) => {
@@ -1489,26 +1332,18 @@ function registerIpc() {
     try {
       a = a || {};
       const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
-      // r273: сборку облака из сырого .xbin выполняет только буквальный движок r46 (отдельное приложение).
-      // Новый пайплайн (recolor/densify/sharpen и т.п.) не запускается — иначе тон/цвет/кайма отличаются от r46.
-      // Отвечаем одинаково даже без выданного доступа: это не «нет прав», а «обработка в другом приложении».
-      return externalEngineResponse({ launch: launchExternalScanEngine(), xbinPath: a && a.path ? String(a.path) : null });
-      /* r273: прежний путь новой обработки оставлен ниже только как справка и не исполняется. */
       const abs = resolveAuthorizedFile(event, String(a.path || ''), new Set(['.xbin']));
       if (!abs) return { ok: false, error: 'path_not_authorized', message: 'Нет доступа к файлу .xbin — выберите его через «Открыть».' };
       const jobId = typeof a.jobId === 'string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(a.jobId) ? a.jobId : crypto.randomBytes(12).toString('hex');
       const key = cloudJobKey(sender, 'xl:' + jobId);
       if (activeXbinCloudJobs.has(key)) return { ok: false, error: 'duplicate_job_id' };
-      let info = null; try { info = require('./xbin-project').inspect(abs); } catch (e) { return { ok: false, error: 'xbin_invalid', message: String((e && e.message) || e) }; }
+      let info = null; try { info = r46EngineRequire('xbin-project.js').inspect(abs); } catch (e) { return { ok: false, error: 'xbin_invalid', message: String((e && e.message) || e) }; }
       if (!info.xbin.lidarReady) return { ok: false, error: 'no_calibration', message: 'В .xbin нет калибровок лидара и мотора — облако из него не собрать.' };
       if (!info.poses || !info.poses.path) return { ok: false, error: 'no_trajectory', message: 'Не найдена траектория сканера (project_data/poses.csv) в папке проекта .xbin.' };
       const pst = fs.statSync(info.poses.path); if (pst.size > 512 * 1024 * 1024) return { ok: false, error: 'trajectory_too_large' };
       const posesText = fs.readFileSync(info.poses.path, 'utf8');
-      // Ревизия 145: для «качества как Lixel» дефолт — все точки без прореживания; «нормальная» плотность — опцией.
-      // r272: как в r44 — по умолчанию сборка ~40 млн точек (normal). «all» (637M) даёт шумную реконструкцию,
-      // включается только явным выбором плотности пользователем.
       const density = Object.prototype.hasOwnProperty.call(XBIN_DENSITY, a.density) ? a.density : 'normal';
-      const dir = projectOutputDir(a.projectId) || path.dirname(abs), stem = path.basename(abs).replace(/\.xbin$/i, '') + '-lidar';
+      const dir = path.dirname(abs), stem = path.basename(abs).replace(/\.xbin$/i, '') + '-lidar';
       cleanupStaleCloudTemp(dir);   // ревизия 37
       let target = null; for (let i = 0; i < 1000 && !target; i++) { const f = path.join(dir, stem + (i ? '-' + (i + 1) : '') + '.las'); if (!fs.existsSync(f) && !fs.existsSync(f + '.part')) target = f; }
       if (!target) return { ok: false, error: 'no_name' };
@@ -1516,17 +1351,12 @@ function registerIpc() {
       const need = density === 'all' ? info.xbin.size * 1.2 : XBIN_DENSITY[density] * 34 * 1.05;
       try { const sf = fs.statfsSync(dir); const free = Number(sf.bavail) * Number(sf.bsize); if (Number.isFinite(free) && free < Math.min(need, info.xbin.size * 1.2)) return { ok: false, error: 'no_space', message: 'Недостаточно места на диске рядом с .xbin: нужно около ' + (need / 1073741824).toFixed(1) + ' ГБ, свободно ' + (free / 1073741824).toFixed(1) + ' ГБ.' }; } catch (_) {}
       partFile = target + '.part';
-      // ревизия 25: refine — уточнение траектории по самому облаку (xbin-refine.js), самомаска корпуса сканера — всегда
-      // ревизия 37: edge — фильтр смешанных отражений и пыли по кольцу лидара (xbin-lidar.walk), по умолчанию включён
-      // ревизия 143: fast — быстрое уточнение (2 итерации, regRate 12000, ранний выход); по умолчанию включено,
-      // как рекомендовано для длинных сканов; для коротких явное fast=false даёт прежние 3 итерации/20000
-      const opt = { maxPoints: XBIN_DENSITY[density] || 0, step: density === 'all' ? 1 : 0, refine: a.refine === true, fast: a.fast !== false, edge: a.edge !== false };
-      opt.durationSec = Number((info && info.poses && info.poses.duration) || 0);
-      opt.fusion = a.fusion === true ? 'auto' : false;
-      // ревизия 36: цвет точек — по фото камер (настоящий цвет, по умолчанию, если в .xbin есть камеры) или серый (яркость отражения лидара)
+      // ровно опции r46: maxPoints 40M (normal), step 0, refine только по явному выбору, edge по умолчанию включён
+      const opt = { maxPoints: XBIN_DENSITY[density] || 0, step: density === 'all' ? 1 : 0, refine: a.refine === true, edge: a.edge !== false };
+      // цвет точек — по фото камер (настоящий цвет, по умолчанию, если в .xbin есть камеры) или серый (яркость отражения лидара)
       const photo = a.color !== 'gray' && !!(info.xbin && info.xbin.photoReady);
       const W0 = photo ? 0.5 : 1;   // доля прогресса на сборку
-      const worker = new Worker(unpackedWorker('xbin-lidar-worker.js'), { workerData: { xbinPath: abs, posesText, outPath: target, opt } });
+      const worker = new Worker(r46EngineWorker('xbin-lidar-worker.js'), { workerData: { xbinPath: abs, posesText, outPath: target, opt } });
       const job = { worker, cancelled: false, finished: false, recolorStop: null };
       const r = await new Promise(resolve => {
         const finish = x => { if (job.finished) return; job.finished = true; activeXbinCloudJobs.delete(key); try { sender.removeListener('destroyed', onGone); } catch (_) {} resolve(x); };
@@ -1558,18 +1388,13 @@ function registerIpc() {
       } else activeXbinCloudJobs.delete(key);
       try { fileGrants.grantExistingFile(sender.id, target, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
       try { fileGrants.grantExistingFile(sender.id, info.poses.path, { read: true }); const k = path.resolve(target); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, info.poses.path); } catch (_) {}
-      const r1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null), rf = r.refine ? { residualBeforeMm: r1(r.refine.residualBeforeMm), residualAfterMm: r1(r.refine.residualAfterMm), seconds: Math.round(r.refine.seconds || 0), fast: !!r.refine.fast, avgIterations: r.refine.avgIterations, windows: r.refine.windows } : null;
-      return { ok: true, path: target, name: path.basename(target), inProjectFolder: !!projectOutputDir(a.projectId), points: r.points, step: r.step, seconds: r.seconds, trajectory: info.poses.name, density, refine: rf, edge: Number(r.edge) || 0,
+      const r1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null), rf = r.refine ? { residualBeforeMm: r1(r.refine.residualBeforeMm), residualAfterMm: r1(r.refine.residualAfterMm), seconds: Math.round(r.refine.seconds || 0) } : null;
+      return { ok: true, path: target, name: path.basename(target), points: r.points, step: r.step, seconds: r.seconds, trajectory: info.poses.name, density, refine: rf, edge: Number(r.edge) || 0,
         color: photoStats ? 'photo' : 'gray', photo: photoStats, photoWarning, photoAvailable: !!(info.xbin && info.xbin.photoReady) };
     } catch (e) {
       if (partFile) { try { fs.rmSync(partFile, { force: true }); } catch (_) {} }
       return { ok: false, error: 'xbin_lidar_failed', message: String((e && e.message) || e) };
     }
-  });
-  // r273: явный запуск приложения r46 (в нём — буквальная обработка сканера r46; ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat»).
-  ipcMain.handle('bim:openExternalEngine', (event) => {
-    const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
-    return Object.assign({ ok: true }, launchExternalScanEngine());
   });
   ipcMain.on('bim:cancelXbinCloud', (event, payload) => {
     const jobId = typeof payload === 'string' ? payload : payload && payload.jobId;
@@ -1577,7 +1402,7 @@ function registerIpc() {
     const job = activeXbinCloudJobs.get(cloudJobKey(event && event.sender, 'xl:' + jobId));
     if (!job || job.cancelled) return;
     job.cancelled = true;
-    try { if (job.recolorStop) job.recolorStop(); } catch (_) {}   // ревизия 36: идёт цвет по фото — облако остаётся серым
+    try { if (job.recolorStop) job.recolorStop(); } catch (_) {}   // идёт цвет по фото — облако остаётся серым
     if (!job.finished) { try { job.worker.terminate().catch(() => {}); } catch (_) {} }
   });
   // r255: папка скана без map.las и без map_potree — собранное из сырого .xbin облако кладём рядом с .xbin
@@ -1626,9 +1451,10 @@ function registerIpc() {
       return { ok: true, path: approved, name: 'map.las', size: srcSize, points, copied: !moved };
     } catch (e) { return { ok: false, error: 'map_las_failed', message: String((e && e.message) || e) }; }
   });
-  // Цвет по фото: скрытое окно с пустой страницей без скриптов (CSP default-src 'none'), contextIsolation включена,
-  // nodeIntegration выключена; кадры H.264 декодирует WebCodecs в preload (recolor-host-preload.js), расчёт — recolor-core.js.
-  // Переходы и новые окна запрещены; окно закрывается по окончании задачи, при отмене — сразу.
+  // r274: цвет по фото — БУКВАЛЬНО код r46. Скрытое окно с пустой страницей без скриптов (CSP default-src 'none'),
+  // contextIsolation включена, nodeIntegration выключена; кадры H.264 декодирует WebCodecs в preload
+  // r46-engine/recolor-host-preload.js, расчёт — r46-engine/recolor-core.js. Переходы и новые окна запрещены;
+  // окно закрывается по окончании задачи, при отмене — сразу.
   function runPhotoRecolor(cfg, onProgress, job) {
     return new Promise((resolve) => {
       let win = null, done = false;
@@ -1642,92 +1468,35 @@ function registerIpc() {
       const mine = (e) => !!(win && !win.isDestroyed() && e && e.sender === win.webContents);
       const onProg = (e, m) => { if (mine(e) && m) { try { onProgress(Math.max(0, Math.min(1, Number(m.f) || 0)), String(m.label || '')); } catch (_) {} } };
       const onDone = (e, m) => { if (mine(e)) finish(m && typeof m === 'object' ? m : { ok: false, error: 'no_result' }); };
-      const onReady = (e) => { if (mine(e)) { try { win.webContents.send('recolor:start', Object.assign({ appDir: __dirname }, cfg)); } catch (err) { finish({ ok: false, error: String((err && err.message) || err) }); } } };
+      const onReady = (e) => { if (mine(e)) { try { win.webContents.send('recolor:start', Object.assign({ appDir: R46_ENGINE_DIR }, cfg)); } catch (err) { finish({ ok: false, error: String((err && err.message) || err) }); } } };
       ipcMain.on('recolor:progress', onProg); ipcMain.on('recolor:done', onDone); ipcMain.on('recolor:ready', onReady);
-      job.recolorStops = job.recolorStops || [];
-    const myStop = () => finish({ ok: false, cancelled: true, error: 'cancelled' });
-    job.recolorStops.push(myStop);
-    job.recolorStop = () => { for (const s of job.recolorStops) { try { s(); } catch (_) {} } };
+      job.recolorStop = () => finish({ ok: false, cancelled: true, error: 'cancelled' });
       try {
         win = new BrowserWindow({ show: false, width: 320, height: 240, skipTaskbar: true, title: 'BIM Twin: цвет по фото',
-          webPreferences: { preload: path.join(__dirname, 'recolor-host-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false,
+          webPreferences: { preload: r46Engine('recolor-host-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false,
             backgroundThrottling: false, spellcheck: false, webgl: false, devTools: false } });
         win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
         win.webContents.on('will-navigate', (ev) => { try { ev.preventDefault(); } catch (_) {} });
         win.webContents.on('render-process-gone', (_e, d) => finish({ ok: false, error: 'окно декодера закрылось (' + ((d && d.reason) || 'сбой') + ')' }));
         win.on('closed', () => finish({ ok: false, error: 'recolor_window_closed' }));
-        win.loadFile(path.join(__dirname, 'recolor-host.html')).catch((e) => finish({ ok: false, error: String((e && e.message) || e) }));
+        win.loadFile(r46Engine('recolor-host.html')).catch((e) => finish({ ok: false, error: String((e && e.message) || e) }));
       } catch (e) { finish({ ok: false, error: String((e && e.message) || e) }); }
     });
   }
-  // Ревизия 36: настоящий цвет облаку из лидара .xbin — перекраска по кадрам камер того же .xbin в новый LAS рядом.
-  // У облака из лидара RGB — серая яркость отражения; здесь каждая точка получает цвет из кадров обеих камер (recolor-core.js).
-  // Результат пишется во временную папку рядом и переименовывается в dst только после успеха; при ошибке или отмене исходник не тронут.
-  // r181: при параллельной раскраске пиковый объём временных LAS ≈ 2× исходника (тайлы + склейка/пост),
-  // поэтому оценка свободного места должна это учитывать — иначе на 600+ млн точек операция падала в конце.
-  function photoColorNeed(srcSize, points) { return srcSize * 2.25 + Math.max(0, points) * 2; }
-  // r179: цвет по фото параллельно — облако режется на тайлы по времени, каждый тайл красит своё окно
-  async function photoColorAuto(srcAbs, dstAbs, xbinAbs, posesText, onProgress, job, opt) {
-    opt = opt && typeof opt === 'object' ? opt : {};
-    let pts = 0; { let fd = null; try { fd = fs.openSync(srcAbs, 'r'); pts = require('./recolor-core').readHeader(fd).n || 0; } catch (_) { pts = 0; } finally { if (fd != null) { try { fs.closeSync(fd); } catch (_) {} } } }
-    const cores = (() => { try { const os = require('os'); return os.availableParallelism ? os.availableParallelism() : os.cpus().length; } catch (_) { return 4; } })();
-    let workers = opt.workers != null ? Math.max(1, opt.workers | 0) : Math.max(1, Math.min(6, cores - 1));
-    if (opt.parallel === false || workers <= 1 || pts < (opt.parallelMinPoints || 200000)) workers = 1;
-    const tileOpt = Object.assign({}, opt, { improve: opt.improve !== false });
-    const userDenoise = opt.denoise !== false;   // r183: денойз в посте должен включаться, хотя в тайлах он выключен
-    if (workers > 1) {
-      tileOpt.decodePool = Math.max(1, Math.min(6, Math.floor(Math.max(1, cores - 1) / workers)));
-      tileOpt.pilotFrames = Math.max(32, Math.min(opt.pilotFrames || 160, Math.round(160 / workers)));
-      tileOpt.fill = false; tileOpt.denoise = false;   // r179: глобальный post после склейки тайлов
-      try {
-        const RP = require('./recolor-parallel');
-        const r = await RP.parallelRecolor({
-          src: srcAbs, dst: dstAbs, xbin: xbinAbs, posesText, tmpDir: path.dirname(dstAbs), opt: tileOpt, workers,
-          runOne: (cfg, onProg) => runPhotoRecolor(cfg, onProg, job),
-          onProgress: (f, label) => { try { if (f < 0.86) onProgress(f * 0.86, label); } catch (_) {} },
-          job, log: () => {}
-        });
-        if (r && r.ok && opt.post !== false) {
-          try {
-            const postTmp = dstAbs + '.post.tmp';
-            const PP = require('./recolor-post');
-            const tiles = (r.stats && r.stats.tiles) || [];
-            let post;
-            if (tiles.length > 1) {
-              // r181: пост-обработка (заполнение/денойз) идёт в worker_threads, а не в main-процессе —
-              // иначе на 600+ млн точек окно зависает на десятки минут (регрессия «облако осталось серым»).
-              const ppWorkers = Math.max(1, Math.min(workers, tiles.length));
-              const ranges = tiles.map(T => ({ start: T.rows, count: T.count, margin: Math.max(20000, Math.round(T.count * 0.06)) }));
-              try { onProgress(0.86, 'Цвет по фото: заполнение серых зон и денойз…'); } catch (_) {}
-              post = await PP.postParallel({ gray: srcAbs, colorIn: dstAbs, colorOut: postTmp, ranges, workers: ppWorkers, opt: Object.assign({}, tileOpt, { denoise: userDenoise }),
-                onProgress: (q) => { try { onProgress(0.87 + 0.1 * Math.max(0, Math.min(1, q)), 'Цвет по фото: заполнение серых зон и денойз… ' + Math.round(100 * Math.max(0, Math.min(1, q))) + '%'); } catch (_) {} },
-                log: () => { try { onProgress(0.98, 'Цвет по фото: склейка…'); } catch (_) {} } });
-            } else {
-              post = await PP.postColor(srcAbs, dstAbs, postTmp, Object.assign({}, tileOpt, { denoise: userDenoise }), () => {});
-            }
-            try { fs.rmSync(dstAbs, { force: true }); } catch (_) {}
-            fs.renameSync(postTmp, dstAbs);
-            r.stats.post = post; r.stats.colored = post.colored; r.stats.filled = (post.fill && post.fill.filled) || 0;
-          } catch (e) { r.postWarning = String((e && e.message) || e); }
-        }
-        return r;
-      } catch (e) { return { ok: false, error: 'parallel_failed', message: String((e && e.message) || e) }; }
-    }
-    const pr = await runPhotoRecolor({ src: srcAbs, dst: dstAbs, xbin: xbinAbs, posesText, tmpDir: path.dirname(dstAbs), opt: tileOpt }, onProgress, job);
-    return pr;
-  }
-
-  async function photoColorLas(srcAbs, dstAbs, xbinAbs, posesText, onProgress, job, opt) {
+  // r274: настоящий цвет облаку из лидара .xbin — перекраска по кадрам камер того же .xbin кодом r46 (recolor-core.js).
+  // Результат пишется во временную папку рядом и переименовывается в dst только после успеха; при ошибке/отмене исходник не тронут.
+  function photoColorNeed(srcSize, points) { return srcSize * 1.05 + Math.max(0, points || srcSize / 34) * 21; }
+  async function photoColorLas(srcAbs, dstAbs, xbinAbs, posesText, onProgress, job) {
     const dir = path.dirname(dstAbs);
     let st = null; try { st = fs.statSync(srcAbs); } catch (e) { return { ok: false, error: 'no_source', message: 'облако не найдено' }; }
-    let pts = 0; { let fd = null; try { fd = fs.openSync(srcAbs, 'r'); pts = require('./recolor-core').readHeader(fd).n || 0; } catch (_) { pts = 0; } finally { if (fd != null) { try { fs.closeSync(fd); } catch (_) {} } } }
+    let pts = 0; { let fd = null; try { fd = fs.openSync(srcAbs, 'r'); pts = r46EngineRequire('recolor-core.js').readHeader(fd).n || 0; } catch (_) { pts = 0; } finally { if (fd != null) { try { fs.closeSync(fd); } catch (_) {} } } }
     const need = photoColorNeed(st.size, pts);
     try { const sf = fs.statfsSync(dir); const free = Number(sf.bavail) * Number(sf.bsize); if (Number.isFinite(free) && free < need) return { ok: false, error: 'no_space', message: 'для цвета по фото не хватает места на диске: нужно около ' + (need / 1073741824).toFixed(1) + ' ГБ, свободно ' + (free / 1073741824).toFixed(1) + ' ГБ' }; } catch (_) {}
     let tmp = null;
     try {
       tmp = fs.mkdtempSync(path.join(dir, '.bimtwin-color-'));
       const out = path.join(tmp, 'color.las');
-      const pr = await photoColorAuto(srcAbs, out, xbinAbs, posesText, onProgress, job, opt);
+      const pr = await runPhotoRecolor({ src: srcAbs, dst: out, xbin: xbinAbs, posesText, tmpDir: tmp, opt: {} }, onProgress, job);
       if (job.cancelled || (pr && pr.cancelled)) return { ok: false, cancelled: true, error: 'cancelled' };
       if (!pr || !pr.ok) return { ok: false, error: 'photo_failed', message: String((pr && (pr.message || pr.error)) || 'ошибка перекраски') };
       if (!(pr.stats && pr.stats.colored > 0)) return { ok: false, error: 'photo_none', message: 'ни одна точка не получила цвет с кадров камер (кадры не совпали по времени с облаком)' };
@@ -1759,7 +1528,8 @@ function registerIpc() {
       if (fs.statSync(posesAbs).size > 512 * 1024 * 1024) return { ok: false, error: 'trajectory_too_large' };
       const posesText = fs.readFileSync(posesAbs, 'utf8');
       const base = path.basename(abs).replace(/\.las$/i, '');
-      const outDir = projectOutputDir(a.projectId) || path.dirname(abs);
+      // r274: как r46 — результат рядом с исходным облаком (без папки проекта)
+      const outDir = path.dirname(abs);
       let target = null; for (let i = 0; i < 1000 && !target; i++) { const f = path.join(outDir, base + '-color' + (i ? '-' + (i + 1) : '') + '.las'); if (!fs.existsSync(f)) target = f; }
       if (!target) return { ok: false, error: 'no_name' };
       const job = { cancelled: false, recolorStop: null };
@@ -1774,7 +1544,7 @@ function registerIpc() {
       try { fileGrants.grantExistingFile(sender.id, target, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
       try { const k = path.resolve(target); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, posesAbs); } catch (_) {}
       const s0 = r.stats || {};
-      return { ok: true, path: target, name: path.basename(target), inProjectFolder: !!projectOutputDir(a.projectId), xbin: path.basename(xbinAbs), photo: { points: s0.points, colored: Math.min(s0.points || s0.colored || 0, s0.colored || 0), frames: s0.frames, cameras: s0.cameras, seconds: Math.round((s0.ms || 0) / 1000) } };
+      return { ok: true, path: target, name: path.basename(target), xbin: path.basename(xbinAbs), photo: { points: s0.points, colored: Math.min(s0.points || s0.colored || 0, s0.colored || 0), frames: s0.frames, cameras: s0.cameras, seconds: Math.round((s0.ms || 0) / 1000) } };
     } catch (e) { return { ok: false, error: 'photo_failed', message: String((e && e.message) || e) }; }
   });
   ipcMain.on('bim:cancelPhotoColor', (event, payload) => {
@@ -1808,111 +1578,8 @@ function registerIpc() {
     poses.sort((x, y) => (y.lixel - x.lixel) || (x.depth - y.depth) || (/^poses/i.test(path.basename(y.path)) - /^poses/i.test(path.basename(x.path))));
     return { clouds, poses };
   }
-  // r268: свой пайплайн авто-обработки (pipeline-auto) — ленивое подключение: модуль тянет fill-core/verify,
-  // а нужен он только при выборе папки сканера. Кэшируем результат require (в сборке модуль может отсутствовать).
-  let autoPipelineModule = null, autoPipelineTried = false;
-  function autoPipeline() {
-    if (autoPipelineTried) return autoPipelineModule;
-    autoPipelineTried = true;
-    try { autoPipelineModule = require('./pipeline-auto'); }
-    catch (e) { autoPipelineModule = null; console.error('[auto-scan] pipeline-auto недоступен:', String((e && e.message) || e)); }
-    return autoPipelineModule;
-  }
-  // r268: что делать с выбранной папкой по своему пайплайну (без Lixel). detect/plan дешёвые — читают только заголовки.
-  // Возвращает готовый ответ IPC (права на папку/файлы/map.las выдаются здесь же) или null — тогда работает старая логика.
-  // r268: фоновый поток pipeline-auto должен быть РЕАЛЬНО запускаемым: в упакованной сборке worker_threads
-  // не грузят код из app.asar, поэтому без build.asarUnpack авто-режим честно отказывается и работает прежняя логика
-  // (needsConvert/needsBuild), а не падает посреди обработки.
-  function autoWorkerAvailable() {
-    try {
-      // unpackedWorker() уже выбирает app.asar.unpacked, если файл там есть; путь внутри app.asar не запускаем
-      // (worker_threads надёжно не грузят код из asar) — тогда честно работает прежняя логика.
-      const w = unpackedWorker(path.join('pipeline-auto', 'worker.js'));
-      return !/\.asar([\\/]|$)/i.test(w) && fs.existsSync(w);
-    } catch (_) { return false; }
-  }
-  function autoPickScanFolder(event, sender, root) {
-    const PA = autoPipeline();
-    if (!PA || !autoWorkerAvailable()) return null;
-    let det = null, plan = null;
-    try { det = PA.detect(root, { depth: 2, nearby: 'parent' }); plan = PA.plan(det, { profile: 'ideal' }); }
-    catch (e) { return null; }
-    if (!det || !plan) return null;
-    // r269: для папки с сырым .xbin+poses ВСЕГДА запускаем СВОЙ пайплайн (полная сборка всех точек .xbin),
-    // даже если в папке уже есть обработанный map.las: пользователь хочет автоматическую обработку сканера, а не импорт.
-    // r271: приоритет КАЧЕСТВА. Если в папке есть уже обработанное облако (map.las/map-original.las/potree) —
-    // открываем его как раньше (чистая геометрия/цвет, «как Lixel»), а сырой .xbin НЕ пересобираем.
-    // Свой build_then_improve включаем только когда обработанных данных нет вовсе (fallback, приближённо).
-    const rawReady = !!(det.has && det.has.rawXbin && det.has.rawPoses && !det.has.processedLas && !det.has.processedPotree);
-    let ownOut = null, planFor = plan;
-    if (rawReady) {
-      const xb = (det.raw && det.raw.xbin) || null;
-      const base = xb && xb.name ? String(xb.name).replace(/\.xbin$/i, '') : path.basename(root);
-      ownOut = path.join(root, base + '-bimtwin.las');
-      let st = null; try { st = fs.statSync(ownOut); } catch (_) {}
-      if (st && st.size > 0) {
-        // уже обработано нашим пайплайном ранее — открываем результат без повторной многочасовой обработки
-        try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-        try { fileGrants.grantExistingFile(sender.id, ownOut, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
-        let traj = null; try { traj = findTrajectoryNear(ownOut); } catch (_) { traj = null; }
-        if (traj) { try { fileGrants.grantExistingFile(sender.id, traj, { read: true }); const k = path.resolve(ownOut); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, traj); } catch (_) { traj = null; } }
-        return { ok: true, auto: true, mode: 'open_ready', quality: 'approximate', qualityLabel: AUTO_SCAN_APPROX_LABEL,
-          qualityDetail: 'Ранее обработано своим пайплайном BIM Twin (без Lixel)', path: ownOut, name: path.basename(ownOut),
-          points: null, sidecar: true, ownResult: true, trajectory: traj, trajectoryName: traj ? path.basename(traj) : null,
-          plan: { mode: 'open_ready', steps: [] }, warnings: autoScanWarnings(det, plan) };
-      }
-      try { planFor = PA.plan(det, { profile: 'ideal', mode: 'build_then_improve', outPath: ownOut }); } catch (_) { planFor = plan; }
-    }
-    const kind = autoScanKind(planFor);
-    const planUse = planFor;
-    const mapLas = ownOut || path.join(root, 'map.las');
-    if (kind === 'open') {
-      const resp = autoScanOpenReadyResponse({ det, plan, dir: root });
-      if (!resp) return null;
-      try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-      try { fileGrants.grantExistingFile(sender.id, resp.path, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
-      let traj = null;
-      try { traj = findTrajectoryNear(resp.path); } catch (_) { traj = null; }
-      if (traj) {
-        try {
-          fileGrants.grantExistingFile(sender.id, traj, { read: true });
-          const k = path.resolve(resp.path);
-          scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, traj);
-        } catch (_) { traj = null; }
-      }
-      resp.trajectory = traj;
-      resp.trajectoryName = traj ? path.basename(traj) : null;
-      return resp;
-    }
-    if (kind === 'convert') {
-      const resp = autoScanConvertResponse({ det, plan, dir: root });
-      if (!resp) return null;
-      try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-      return resp;
-    }
-    if (kind === 'auto') {
-      // r273: авто-обработка сырого скана (build_then_improve/colorize_existing/improve_existing) отключена:
-      // обработка сканера — только в приложении r46 (буквальная обработка r46). Окно получает понятный ответ.
-      return externalEngineResponse({ launch: launchExternalScanEngine(), dir: root });
-      const xbinPath = det.raw && det.raw.xbin ? det.raw.xbin.path : null;
-      const posesPath = det.raw && det.raw.posesBest ? det.raw.posesBest.path : null;
-      try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-      if (xbinPath) {
-        try { fileGrants.grantExistingFile(sender.id, xbinPath, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
-      }
-      if (posesPath) {
-        try { fileGrants.grantExistingFile(sender.id, posesPath, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
-      }
-      const planned = grantPlannedOutput(event, mapLas);
-      // без права записи на map.las авто-обработке некуда публиковать результат — сообщаем сразу, а не после тяжёлых стадий
-      if (!planned) return { ok: false, error: 'no_write', message: 'Нет права записи map.las в папку скана — выберите папку заново через «Открыть папку сканера».' };
-      if (posesPath) {
-        try { const k = path.resolve(mapLas); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, posesPath); } catch (_) {}
-      }
-      return autoScanNeedsAutoResponse({ det, plan: planUse, dir: root, mapLasPath: planned, mapLasWritable: true, outputPath: mapLas });
-    }
-    return null;
-  }
+  // r274: свой авто-пайплайн (pipeline-auto) удалён из пути сканера: в выборе папки участвуют только готовые
+  // обработанные данные (1:1) и встроенная обработка r46 для сырого .xbin+poses (needsBuild ниже).
   ipcMain.handle('bim:pickScanFolder', async (event) => {
     const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
     const owner = BrowserWindow.fromWebContents(sender);
@@ -1920,16 +1587,8 @@ function registerIpc() {
     const res = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     if (res.canceled || !res.filePaths || !res.filePaths[0]) return { ok: false, cancelled: true };
     const root = res.filePaths[0];
-    // r268: сначала свой пайплайн (pipeline-auto, БЕЗ Lixel) — что в папке и какое облако можно получить.
-    // open_ready/convert_ready — 1:1 (импорт обработанных данных как файлов, без пересчёта);
-    // build_then_improve/colorize_existing/improve_existing — needsAuto: окно спрашивает и запускает авто-обработку.
-    try {
-      const autoResp = autoPickScanFolder(event, sender, root);
-      if (autoResp) return autoResp;
-    } catch (e) {
-      // свой пайплайн не смог осмотреть папку — ниже работает прежняя логика, выбор папки не падает
-      console.error('[auto-scan] осмотр папки не удался:', String((e && e.message) || e));
-    }
+    // r274: свой авто-пайплайн (pipeline-auto) в выборе папки сканера не участвует: готовые обработанные данные
+    // (LAS/potree) открываются 1:1, а папка с сырым .xbin+poses запускает встроенную обработку r46 (см. ниже needsBuild).
     const { clouds, poses } = scanProjectFolder(root);
     if (!clouds.length) {
       // r254: родное облако Lixel (map_potree/project_data/model) — конвертируем в map.las по кнопке.
@@ -1949,10 +1608,18 @@ function registerIpc() {
         }).filter(x => x.size > 0).sort((x, y) => y.size - x.size);
       } catch (_) { xbins = []; }
       if (xbins.length && poses.length) {
-        // r273: в папке только сырые данные сканера — их обрабатывает r46-движок (буквальная обработка r46), а не новый пайплайн.
+        // r274: в папке только сырые данные сканера (.xbin + poses) — окно запустит ВСТРОЕННУЮ обработку r46:
+        // сборку 40M из сырого лидара, цвет по фото кадров и (по кнопке «Чистовая») доводку r46. Папку открываем
+        // на чтение, .xbin и траекторию выдаём сейчас, на запись — только будущий map.las (grantPlannedFile).
         try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-        return externalEngineResponse({ launch: launchExternalScanEngine(), dir: root, xbinPath: xbins[0].path, xbinName: path.basename(xbins[0].path),
-          posesPath: poses[0].path, posesName: path.basename(poses[0].path) });
+        const xb = xbins[0], pos = poses[0];
+        try { fileGrants.grantExistingFile(sender.id, xb.path, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
+        try { fileGrants.grantExistingFile(sender.id, pos.path, { read: true }); } catch (_) {}
+        const mapLas = path.join(root, 'map.las');
+        let planned = null; try { planned = grantPlannedOutput(event, mapLas); } catch (_) { planned = null; }
+        return { ok: true, needsBuild: true, dir: root, xbinPath: xb.path, xbinName: path.basename(xb.path),
+          posesPath: pos.path, posesName: path.basename(pos.path), scanDir: root, mapLasPath: planned || mapLas, mapLasWritable: !!planned,
+          quality: 'one-to-one', qualityLabel: '1:1 (обработанные данные)' };
       }
       return { ok: false, error: 'no_cloud', message: xbins.length
         ? 'В папке только сырые данные сканера (.xbin), но не найдена траектория project_data/poses.csv — без неё облако из лидара не собрать. Положите траекторию рядом или map.las со сканера.'
@@ -1968,250 +1635,8 @@ function registerIpc() {
     return { ok: true, path: cloud, name: path.basename(cloud), size: clouds[0].size, trajectory: traj, trajectoryName: traj ? path.basename(traj) : null,
       others: clouds.slice(1, 6).map(c => ({ name: path.basename(c.path), size: c.size })) };
   });
-  // r268: авто-обработка папки сканера своим пайплайном (pipeline-auto) — полностью БЕЗ Lixel.
-  // Тяжёлые стадии идут в worker_threads (главный процесс не блокируется); цвет по фото — здесь, в main.js,
-  // потому что декодер кадров (H.264 → I420) живёт в Electron/WebCodecs. Прерывание на цвете:
-  //   phase1 (worker, pauseAtRecolor) → photoColorAuto в main.js → phase2 (worker, startFrom, alreadyDone).
-  // Если стадии цвета нет (improve_existing / в .xbin нет кадров) — один прогон runAuto в worker.
-  const activeAutoScanJobs = new Map();
-  function autoScanWinKey(p) { const k = path.resolve(p); return process.platform === 'win32' ? k.toLowerCase() : k; }
-  function autoScanSendProgress(sender, jobId, payload) {
-    try {
-      if (sender.isDestroyed && sender.isDestroyed()) return;
-      sender.send('bim:autoScanProgress', Object.assign({ jobId }, payload || {}));
-    } catch (_) {}
-  }
-  // Запуск PA.runAuto в фоновом потоке. worker.js шлёт progress/stage/result; отмена — terminate из bim:cancelAutoScan.
-  function autoScanWorkerRun(job, opt) {
-    return new Promise((resolve) => {
-      let worker = null, done = false;
-      const finish = (r) => {
-        if (done) return;
-        done = true;
-        try { worker.removeAllListeners(); } catch (_) {}
-        if (job.worker === worker) job.worker = null;
-        // pipeline-auto/worker.js держит parentPort.on('message') и после result сам не завершается —
-        // гасим поток отсюда, иначе каждый запуск оставлял бы висящий worker.
-        try { if (worker) worker.terminate().catch(() => {}); } catch (_) {}
-        resolve(r);
-      };
-      try {
-        worker = new Worker(unpackedWorker(path.join('pipeline-auto', 'worker.js')), { workerData: { dir: job.dir, opt } });
-      } catch (e) {
-        return resolve({ ok: false, error: 'auto_worker_spawn', message: 'Не удалось запустить фоновый поток авто-обработки: ' + String((e && e.message) || e) });
-      }
-      job.worker = worker;
-      worker.on('message', (m) => {
-        if (!m || done) return;
-        if (m.type === 'progress') { try { job.onProgress(m.f, m.label, m.meta || {}); } catch (_) {} }
-        else if (m.type === 'stage') { try { if (job.onStage) job.onStage(m.stage || {}); } catch (_) {} }
-        else if (m.type === 'result') finish(m.result || { ok: false, error: 'no_result', message: 'Фоновый поток не вернул результат' });
-      });
-      worker.on('error', (e) => finish({ ok: false, error: 'auto_worker_error', message: String((e && e.message) || e) }));
-      worker.on('exit', (code) => {
-        if (job.cancelled) finish({ ok: false, cancelled: true, error: 'cancelled' });
-        else if (!done) finish({ ok: false, error: 'auto_worker_exit_' + code, message: 'Фоновый поток авто-обработки завершился (код ' + code + ')' });
-      });
-    });
-  }
-  ipcMain.handle('bim:autoProcessFolder', async (event, a) => {
-    // r273: авто-обработка папки сканера (r268, pipeline-auto) больше не выполняется в новом приложении:
-    // сырой скан обрабатывает только r46-движок. Готовые облака открываются через «Открыть папку сканера».
-    { const sender0 = ipcSender(event); if (!sender0) return { ok: false, error: 'invalid_sender' }; }
-    return externalEngineResponse({ launch: launchExternalScanEngine(), dir: a && a.dir ? String(a.dir) : null });
-    let workDir = null;
-    const sender = ipcSender(event);
-    if (!sender) return { ok: false, error: 'invalid_sender' };
-    a = a && typeof a === 'object' ? a : {};
-    const dir0 = path.resolve(String(a.dir || ''));
-    let dir = null;
-    try { if (fs.statSync(dir0).isDirectory()) dir = dir0; } catch (_) {}
-    if (!dir) return { ok: false, error: 'no_scan_dir', message: 'Папка скана не найдена — выберите её заново через «Открыть папку сканера».' };
-    // r269: цель публикации — свой файл (напр. <скан>-bimtwin.las), чтобы НЕ перезаписать чужой map.las (обработанный Lixel и т.п.).
-    const outReq = String(a.outPath || a.mapLasPath || '').trim();
-    const mapLasTarget = outReq ? path.resolve(outReq) : path.join(dir, 'map.las');
-    // Право записи на конкретный map.las выдано при выборе папки (grantPlannedFile) — это же и подтверждает,
-    // что папку выбрал пользователь через диалог, а не произвольный путь из окна.
-    if (!resolveAuthorizedOutput(event, mapLasTarget)) {
-      return { ok: false, error: 'path_not_authorized', message: 'Папка не открыта через «Открыть папку сканера» — выберите её заново.' };
-    }
-    const jobId = typeof a.jobId === 'string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(a.jobId) ? a.jobId : crypto.randomBytes(12).toString('hex');
-    const key = cloudJobKey(sender, 'auto:' + jobId);
-    if (activeAutoScanJobs.has(key)) return { ok: false, error: 'duplicate_job_id', message: 'Такая авто-обработка уже идёт.' };
-    const PA = autoPipeline();
-    if (!PA) return { ok: false, error: 'auto_unavailable', message: 'Модуль авто-обработки (pipeline-auto) не найден в этой сборке приложения.' };
-    let det = null, plan = null;
-    const wantProfile = a.profile === 'speed' || a.profile === 'normal' ? a.profile : 'ideal';
-    try {
-      det = PA.detect(dir, { depth: 2, nearby: 'parent' });
-      const planOpt = { profile: wantProfile };
-      if (a.mode && typeof a.mode === 'string') planOpt.mode = a.mode;
-      if (mapLasTarget) planOpt.outPath = mapLasTarget;
-      plan = PA.plan(det, planOpt);
-    }
-    catch (e) { return { ok: false, error: 'detect_failed', message: 'Не удалось прочитать папку скана: ' + String((e && e.message) || e) }; }
-    const quality = autoScanQuality(plan);
-    const qualityLabel = autoScanQualityLabel(quality);
-    if (plan.mode === 'nothing') return { ok: false, error: 'no_data', message: 'В папке нет данных для авто-обработки.' };
-    if (plan.mode === 'open_ready') {   // гонка: пока окно показывало диалог, облако уже появилось в папке
-      const ml = det.processed && det.processed.mapLas;
-      if (!ml || !ml.path) return { ok: false, error: 'no_data', message: 'Готовое облако не найдено.' };
-      try { fileGrants.grantExistingFile(sender.id, ml.path, { read: true }); } catch (_) {}
-      return { ok: true, mode: 'open_ready', quality, qualityLabel, path: ml.path, name: ml.name, points: ml.points || null, cached: true, warnings: autoScanWarnings(det, plan) };
-    }
-    const steps = Array.isArray(plan.steps) ? plan.steps : [];
-    const twoPhase = steps.some((s) => s && s.id === 'recolor');
-    // файлы для цвета по фото: .xbin и траектория (доверяем осмотру папки; присланные окном — только если разрешены)
-    let xbinAbs = det.raw && det.raw.xbin ? det.raw.xbin.path : null;
-    if (a.xbinPath) { const x = resolveAuthorizedFile(event, String(a.xbinPath), new Set(['.xbin'])); if (x) xbinAbs = x; }
-    let posesAbs = det.raw && det.raw.posesBest ? det.raw.posesBest.path : null;
-    if (a.posesPath) { const p = resolveAuthorizedFile(event, String(a.posesPath), new Set(['.csv', '.txt'])); if (p) posesAbs = p; }
-    let posesText = null;
-    if (twoPhase && xbinAbs && posesAbs) {
-      try { if (fs.statSync(posesAbs).size <= 512 * 1024 * 1024) posesText = fs.readFileSync(posesAbs, 'utf8'); } catch (_) { posesText = null; }
-    }
-    const warnings = autoScanWarnings(det, plan);
-    if (!twoPhase && plan.mode === 'build_then_improve') warnings.push('цвет по фото недоступен: в .xbin нет кадров камер — облако останется серым (яркость отражения лидара)');
-    const job = { dir, worker: null, cancelled: false, finished: false, recolorStop: null, recolorStops: [], onProgress: () => {}, onStage: () => {} };
-    activeAutoScanJobs.set(key, job);
-    const onGone = () => {
-      job.cancelled = true;
-      try { if (job.recolorStop) job.recolorStop(); } catch (_) {}
-      try { if (job.worker) job.worker.terminate().catch(() => {}); } catch (_) {}
-    };
-    try { sender.once('destroyed', onGone); } catch (_) {}
-    const stamp = Date.now();
-    const progress = (phase, f, label, meta) => {
-      autoScanSendProgress(sender, jobId, {
-        phase, progress: autoScanProgress(plan, phase, f), label: label || '',
-        stage: (meta && meta.stage) || (phase === 'recolor' ? 'recolor' : phase),
-        mode: plan.mode, quality, qualityLabel
-      });
-    };
-    // уборка временных файлов; partial — после отмены/ошибки убираем и остатки прерванного фонового потока
-    const cleanup = (optsIn) => {
-      if (workDir) { try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {} workDir = null; }
-      if (!(optsIn && optsIn.partial)) return;
-      try { const part = mapLasTarget + '.part'; const st = fs.statSync(part); if (st.mtimeMs >= stamp - 10000) fs.rmSync(part, { force: true }); } catch (_) {}
-      try {
-        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-          if (!e.isDirectory() || !/^\.bimtwin-auto-/.test(e.name)) continue;
-          const f = path.join(dir, e.name);
-          try { const st = fs.statSync(f); if (st.mtimeMs >= stamp - 10000) fs.rmSync(f, { recursive: true, force: true }); } catch (_) {}
-        }
-      } catch (_) {}
-    };
-    const cancelledResult = () => autoScanCancelledResponse(warnings);
-    const failResult = (r, fallback) => Object.assign(autoScanFailureResponse(r, fallback), { warnings: warnings.concat((r && r.warnings) || []) });
-    try {
-      // реальный профиль мог быть нормализован планом (plan.profile)
-      const profile = plan.profile || wantProfile;
-      let result = null, colorStats = null, colorWarning = null;
-      if (twoPhase) {
-        workDir = fs.mkdtempSync(path.join(dir, '.bimtwin-auto-'));
-        const preColor = path.join(workDir, 'pre-color.las');
-        const colorPath = path.join(workDir, 'color.las');
-        const recIdx = steps.findIndex((s) => s && s.id === 'recolor');
-        // Стадии ДО цвета: у build_then_improve это сборка из .xbin — идёт в worker и прерывается на цвете.
-        // У colorize_existing стадий до цвета нет: красим прямо сырое облако пользователя. phase1 для этого режима
-        // не запускаем — пауза pipeline-auto публикует (перемещает) текущий LAS, и исходник в папке скана пропал бы.
-        const hasPreSteps = recIdx > 0 && steps.slice(0, recIdx).some((s) => s && s.id !== 'verify');
-        let prePath = null, phase1Done = [];
-        if (hasPreSteps) {
-          progress('pre', 0, 'Сборка облака своим пайплайном BIM Twin (без Lixel)…');
-          job.onProgress = (fr, label, meta) => progress('pre', fr, label, meta);
-          job.onStage = () => {};
-          const r1 = await autoScanWorkerRun(job, { profile, mode: plan.mode, outPath: mapLasTarget, pauseAtRecolor: true, pauseOutPath: preColor, verify: false, tmpDir: workDir });
-          if (job.cancelled || (r1 && r1.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
-          if (r1 && r1.ok) {
-            result = r1;   // стадии цвета фактически не было — одним прогоном всё готово
-          } else if (!(r1 && r1.paused)) {
-            cleanup({ partial: true });
-            return failResult(r1, 'Авто-обработка не удалась');
-          } else {
-            prePath = r1.intermediatePath || preColor;
-            phase1Done = Array.isArray(r1.done) ? r1.done.slice() : [];
-          }
-        } else {
-          prePath = det.raw && det.raw.cloud && det.raw.cloud.path ? det.raw.cloud.path : null;
-          if (!prePath) { cleanup({ partial: true }); return { ok: false, error: 'no_source_cloud', message: 'Не найдено сырое облако для цвета по фото.', warnings }; }
-        }
-        if (!result && prePath) {
-          if (xbinAbs && posesText) {
-            progress('recolor', 0, 'Цвет по фото кадров камер (свой recolor-core)…');
-            job.onProgress = (fr, label) => progress('recolor', fr, label || 'Цвет по фото кадров камер…');
-            job.onStage = () => {};
-            let pc = null;
-            // r268: опции цвета из плана (denoise:false, improve:true, fill:true, chromaBicubic, subpixW), detail-режим — если стадии sharpen в плане нет.
-            const hasSharpenStep = steps.some((s) => s && s.id === 'sharpen');
-            const recolorOpt = (plan && (hasSharpenStep ? plan.recolorOpt : (plan.recolorOptDetail || plan.recolorOpt))) || {};
-            try { pc = await photoColorAuto(prePath, colorPath, xbinAbs, posesText, (fr, label) => job.onProgress(fr, label), job, recolorOpt); }
-            catch (e) { pc = { ok: false, message: String((e && e.message) || e) }; }
-            if (job.cancelled || (pc && pc.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
-            if (pc && pc.ok && !(pc.stats && pc.stats.colored === 0)) colorStats = pc.stats || {};
-            else colorWarning = String((pc && (pc.message || pc.error)) || 'цвет по фото не удался');
-          } else if (!xbinAbs) colorWarning = 'в папке нет файла камер .xbin';
-          else if (!posesAbs) colorWarning = 'нет траектории сканера (project_data/poses.csv)';
-          else colorWarning = 'не удалось прочитать траекторию сканера';
-          if (colorWarning) warnings.push('цвет по фото пропущен: ' + colorWarning + ' — облако останется серым (яркость отражения лидара)');
-          const doneList = phase1Done.slice();
-          if (colorStats) doneList.push('recolor');
-          const startFrom = colorStats ? colorPath : prePath;
-          progress('post', 0, 'Доводка облака: чистка, уплотнение, проверка…');
-          job.onProgress = (fr, label, meta) => progress('post', fr, label, meta);
-          job.onStage = () => {};
-          const r2 = await autoScanWorkerRun(job, { profile, mode: plan.mode, outPath: mapLasTarget, recolor: false, startFrom, alreadyDone: doneList, tmpDir: workDir });
-          if (job.cancelled || (r2 && r2.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
-          if (!r2 || !r2.ok) { cleanup({ partial: true }); return failResult(r2, 'Доводка облака не удалась'); }
-          result = r2;
-        }
-      } else {
-        // стадии цвета нет (improve_existing / в .xbin нет кадров): один прогон runAuto в worker
-        progress('run', 0, 'Обработка скана своим пайплайном BIM Twin (без Lixel)…');
-        job.onProgress = (fr, label, meta) => progress('run', fr, label, meta);
-        job.onStage = () => {};
-        const r = await autoScanWorkerRun(job, { profile, mode: plan.mode, outPath: mapLasTarget });
-        if (job.cancelled || (r && r.cancelled)) { cleanup({ partial: true }); return cancelledResult(); }
-        if (!r || !r.ok) { cleanup({ partial: true }); return failResult(r, 'Авто-обработка не удалась'); }
-        result = r;
-      }
-      if (!result) { cleanup({ partial: true }); return { ok: false, error: 'no_result', message: 'Авто-обработка не дала результата', warnings }; }
-      const outFile = path.resolve(String(result.path || mapLasTarget));
-      cleanup();
-      try { fileGrants.grantExistingFile(sender.id, outFile, { read: true }); } catch (_) {}
-      if (posesAbs) { try { scanFolderPoses.set(autoScanWinKey(outFile), posesAbs); } catch (_) {} }
-      progress('done', 1, 'Готово');
-      const cs = colorStats || {};
-      return {
-        ok: true, quality: result.quality || quality, qualityLabel, qualityDetail: String(result.qualityLabel || plan.qualityLabel || ''),
-        mode: result.mode || plan.mode, path: outFile, name: result.name || path.basename(outFile),
-        points: result.points || null, sizeGB: result.sizeGB || null, seconds: result.seconds || null,
-        stages: result.stages || [], verify: result.verify || null, provenance: result.provenance || null,
-        color: colorStats ? 'photo' : 'gray',
-        photo: colorStats ? { points: cs.points, colored: cs.colored, frames: cs.frames, cameras: cs.cameras, seconds: Math.round((cs.ms || 0) / 1000) } : null,
-        colorWarning: colorWarning || null, warnings: warnings.concat((result && result.warnings) || []),
-        plan: { mode: plan.mode, profile, steps: autoScanSteps(plan), estimateMinutes: autoScanEstimateMinutes(plan.mode, det.raw && det.raw.xbin ? det.raw.xbin.size : 0) },
-        dir, mapLasPath: outFile
-      };
-    } catch (e) {
-      cleanup({ partial: true });
-      return { ok: false, error: 'auto_failed', message: String((e && e.message) || e), warnings };
-    } finally {
-      job.finished = true;
-      activeAutoScanJobs.delete(key);
-      try { sender.removeListener('destroyed', onGone); } catch (_) {}
-      try { if (job.worker) job.worker.terminate().catch(() => {}); } catch (_) {}
-    }
-  });
-  ipcMain.on('bim:cancelAutoScan', (event, payload) => {
-    const jobId = typeof payload === 'string' ? payload : payload && payload.jobId;
-    if (typeof jobId !== 'string' || !/^[a-zA-Z0-9:_-]{1,128}$/.test(jobId)) return;
-    const job = activeAutoScanJobs.get(cloudJobKey(event && event.sender, 'auto:' + jobId));
-    if (!job || job.finished || job.cancelled) return;
-    job.cancelled = true;
-    try { if (job.recolorStop) job.recolorStop(); } catch (_) {}
-    try { if (job.worker) job.worker.terminate().catch(() => {}); } catch (_) {}
-  });
+  // r274: авто-обработки папки сканера (pipeline-auto) в приложении больше нет: каналов bim:autoProcessFolder и
+  // bim:cancelAutoScan нет, окно их не вызывает. Сканер обрабатывает встроенный код r46 (см. bim:xbinBuildCloud).
   ipcMain.handle('bim:dynamicClean', async (event, a) => {
     try {
       a = a || {};
@@ -2313,11 +1738,6 @@ function registerIpc() {
     };
     try {
       a = a || {};
-      // r273: цвет по фото камер из сырого .xbin — это обработка сканера, её делает только движок r46.
-      if (a.photo === true || (typeof a.xbinPath === 'string' && !!a.xbinPath)) {
-        const sender0 = ipcSender(event); if (!sender0) return { ok: false, error: 'invalid_sender' };
-        return externalEngineResponse({ launch: launchExternalScanEngine(), file: a.path ? String(a.path) : null });
-      }
       const abs = resolveAuthorizedFile(event, String(a.path || ''), new Set(['.las']));
       if (!abs) return { ok: false, error: 'path_not_authorized', message: 'Нужен исходный файл LAS облака.' };
       const sender = event && event.sender;
@@ -2351,9 +1771,10 @@ function registerIpc() {
       const uniqueName = (dir0, stem) => { for (let i = 0; i < 1000; i++) { const f = path.join(dir0, stem + (i ? '-' + (i + 1) : '') + '.las'); if (!fs.existsSync(f)) return f; } return path.join(dir0, stem + '-' + Date.now() + '.las'); };
       let target;
       if (inPlace) target = path.resolve(abs);
-      else if (a.autoOut === true) target = uniqueName(projectOutputDir(a.projectId) || path.dirname(abs), base + '-inspect');   // ревизия 32: подготовка облака перед контролем — рядом, без диалога
+      else if (a.autoOut === true) target = uniqueName(projectOutputDir(a.projectId) || path.dirname(abs), base + '-inspect');   // ревизия 32: подготовка облака перед контролем — без диалога
       else {
-        const outDir = projectOutputDir(a.projectId) || path.dirname(abs);
+        // r274: как r46 — диалог открывается рядом с исходным облаком
+        const outDir = path.dirname(abs);
         const options = { title: 'Сохранить обработанное облако', defaultPath: path.join(outDir, base + '-clean.las'), filters: [{ name: 'LAS', extensions: ['las'] }] };
         const res = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
         if (!res || res.canceled || !res.filePath) return { ok: false, cancelled: true };
@@ -2368,19 +1789,13 @@ function registerIpc() {
       try { const sf = fs.statfsSync(dir); const free = Number(sf.bavail) * Number(sf.bsize); if (Number.isFinite(free) && free < need) return { ok: false, error: 'no_space', message: 'Недостаточно места на диске: нужно около ' + (need / 1073741824).toFixed(1) + ' ГБ, свободно ' + (free / 1073741824).toFixed(1) + ' ГБ.' }; } catch (_) {}
       workDir = fs.mkdtempSync(path.join(dir, '.bimtwin-refine-'));
       tmpOut = path.join(workDir, 'out.las');
+      // r274: опции чистовой обработки — ровно r46 (r46-engine/scan-refine-core.js): сглаживание шума (strong),
+      // тонкие поверхности, цвет, движущиеся объекты, сведение проходов и ровный цвет. Новые стадии
+      // (densify/outlier/colorDenoise/sharpen/tone/icicles/glass) в пути сканера не используются.
       const NOISE_LEVELS = ['soft', 'normal', 'strong', 'max', 'inspect'];
       const opt = { noise: a.noise !== false, thin: a.thin !== false, color: a.color !== false, dynamic: !!a.dynamic,
-        dynProfile: a.dynProfile === 'exact' ? 'exact' : 'auto',
         noiseLevel: NOISE_LEVELS.includes(a.noiseLevel) ? a.noiseLevel : 'strong',
-        align: a.align !== false, colorBalance: a.colorBalance !== false,   // ревизия 21: сведение проходов и ровный цвет
-        // ревизия 55: опора сведения — начало съёмки (по умолчанию) или середина, чтобы облако не уезжало
-        alignOpt: a.alignGauge === 'median' ? { gauge: 'median' } : undefined,
-        // ревизия 55: тон — как в Lixel Studio (ярче, по умолчанию) или как снято (без осветления)
-        colorBalanceOpt: a.tone === 'raw' ? { brighten: false } : undefined,
-        // ревизия 55: опытные фильтры — «сосульки» под кромками и тонкая плёнка за стеклом (по умолчанию выключены)
-        icicles: a.icicles === true, glass: a.glass === true,
-        // ревизия 54: уплотнение по сырому лидару — включено по умолчанию, окно «Чистовая обработка» даёт выключатель
-        densify: a.densify !== false, densifyOpt: a.densifyOpt && typeof a.densifyOpt === 'object' ? a.densifyOpt : undefined };
+        align: a.align !== false, colorBalance: a.colorBalance !== false };
       const job = { worker: null, cancelled: false, finished: false, recolorStop: null };
       // r267: карточка прогресса получает и срок стадии (etaMs), чтобы «осталось» не врало на длинном уплотнении
       const sendProg = (f, label, etaMs) => { try {
@@ -2399,8 +1814,8 @@ function registerIpc() {
           const onGone0 = () => { job.cancelled = true; try { if (job.recolorStop) job.recolorStop(); } catch (_) {} };
           try { sender.once('destroyed', onGone0); } catch (_) {}
           const photoOut = path.join(workDir, 'photo.las');
-          const pr = await photoColorAuto(abs, photoOut, xbinAbs, posesText, (f, label) => sendProg(0.45 * f, label), job,
-            a.photoOpt && typeof a.photoOpt === 'object' ? a.photoOpt : {});
+          const pr = await runPhotoRecolor({ src: abs, dst: photoOut, xbin: xbinAbs, posesText, tmpDir: workDir, opt: a.photoOpt && typeof a.photoOpt === 'object' ? a.photoOpt : {} },
+            (f, label) => sendProg(0.45 * f, label), job);
           try { sender.removeListener('destroyed', onGone0); } catch (_) {}
           activeRefineJobs.delete(key);
           if (job.cancelled || (pr && pr.cancelled)) { cleanup(); return { ok: false, cancelled: true, error: 'cancelled' }; }
@@ -2409,7 +1824,7 @@ function registerIpc() {
         }
       }
       const pBase = srcForRefine !== abs ? 0.45 : 0;
-      const worker = new Worker(unpackedWorker('scan-refine-worker.js'), { workerData: { src: srcForRefine, out: tmpOut, tmpDir: workDir, posesText, dynOpt: dynOptsFrom(a.dynOpts), opt: Object.assign({}, opt, { photoColor: srcForRefine !== abs }) } });
+      const worker = new Worker(r46EngineWorker('scan-refine-worker.js'), { workerData: { src: srcForRefine, out: tmpOut, tmpDir: workDir, posesText, dynOpt: dynOptsFrom(a.dynOpts), opt: Object.assign({}, opt, { photoColor: srcForRefine !== abs }) } });
       job.worker = worker;
       const r = await new Promise(resolve => {
         const finish = x => { if (job.finished) return; job.finished = true; activeRefineJobs.delete(key); try { sender.removeListener('destroyed', onGone); } catch (_) {} resolve(x); };
@@ -2448,7 +1863,7 @@ function registerIpc() {
       try { fileGrants.grantExistingFile(sender.id, target, { read: true }); } catch (_) {}
       if (backup) { try { fileGrants.grantExistingFile(sender.id, backup, { read: true }); } catch (_) {} }
       return { ok: true, path: target, name: path.basename(target), inPlace: inPlace && replaced, replaceError, backup, backupName: backup ? path.basename(backup) : null,
-        stats: r.stats, dynStats: r.dynStats, dynWarning: r.dynWarning, densifyWarning: r.densifyWarning, trajectory: posesName, photo: photoStats, photoWarning };
+        stats: r.stats, dynStats: r.dynStats, dynWarning: r.dynWarning, trajectory: posesName, photo: photoStats, photoWarning };
     } catch (e) { cleanup(); return { ok: false, error: String((e && e.message) || e) }; }
   });
   ipcMain.on('bim:cancelRefineScan', (event, payload) => {

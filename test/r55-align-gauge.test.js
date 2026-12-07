@@ -67,23 +67,20 @@ test('r55: опора «середина» не уводит облако, а п
   assert.ok(med.stats.after.medRes <= med.stats.before.medRes, 'совпадение проходов не хуже: ' + (med.stats.before.medRes * 1000).toFixed(1) + ' → ' + (med.stats.after.medRes * 1000).toFixed(1) + ' мм');
 });
 
-test('r55: опора сведения видна в окне и доходит до обработки', () => {
+test('r274: чистовая обработка использует настройки r46 — опора сведения/тон r55 в окно не выводятся', () => {
   const ui = read('renderer/lixel-tools-ext.js');
-  assert.match(ui, /key: 'alignGauge', label: 'Не уводить облако: опора — середина съёмки'/, 'галочка в окне');
-  assert.match(ui, /alignGauge: values\.alignGauge \? 'median' : 'start'/, 'выбор окна уходит в обработку');
-  assert.match(ui, /al\.gauge === 'median' \? 'проходы сведены \(опора — середина\)'/, 'итог различает опору');
+  assert.equal(ui.includes("key: 'alignGauge'"), false, 'r274: галочки опоры r55 в окне нет');
+  assert.equal(ui.includes("key: 'tone'"), false, 'r274: выбора тона r55 в окне нет');
   const m = read('main.js');
-  assert.match(m, /alignOpt: a\.alignGauge === 'median' \? \{ gauge: 'median' \} : undefined/, 'main передаёт опору');
-  assert.match(read('scan-refine-parallel.js'), /'alignOpt'/, 'пул плиток передаёт параметры сведения');
-  assert.match(read('scan-refine-core.js'), /gauge: sol\.stats\.gauge, gaugeShift: sol\.stats\.gaugeShift/, 'итоги сведения содержат опору');
+  assert.equal(m.includes('alignGauge'), false, 'r274: main не передаёт опору r55');
+  assert.equal(m.includes('colorBalanceOpt:'), false, 'r274: main не передаёт тон r55');
+  // r46-код чистовой всё равно сводит проходы и выравнивает цвет своими настройками
+  const core46 = read('r46-engine/scan-refine-core.js');
+  assert.match(core46, /pass-align-core/, 'r46 core: сведение проходов (pass-align-core)');
+  assert.match(core46, /color-balance-core/, 'r46 core: ровный цвет (color-balance-core)');
 });
 
-test('r55: выбор тона — «как в Lixel» или «как снято» — доходит до обработки', () => {
-  const ui = read('renderer/lixel-tools-ext.js');
-  assert.match(ui, /key: 'tone', label: 'Тон', type: 'select'/, 'выбор тона в окне');
-  assert.match(ui, /tone: values\.tone === 'raw' \? 'raw' : 'lixel'/, 'выбор уходит в обработку');
-  const m = read('main.js');
-  assert.match(m, /colorBalanceOpt: a\.tone === 'raw' \? \{ brighten: false \} : undefined/, 'main выключает осветление');
-  const CB = require('../color-balance-core');
-  assert.ok(typeof CB.solve === 'function' && typeof CB.makeColorFix === 'function', 'кривая тона живёт в color-balance-core');
+test('r274: кривая тона r46 живёт в r46-engine/color-balance-core.js', () => {
+  const CB = require('../r46-engine/color-balance-core.js');
+  assert.ok(typeof CB.solve === 'function' && typeof CB.makeColorFix === 'function', 'кривая тона r46 на месте');
 });

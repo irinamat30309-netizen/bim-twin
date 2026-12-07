@@ -29,10 +29,13 @@ test('r183: адаптивные параметры денойза завися�
   assert.match(src, /getC = \(b, q, off, c16\)/, 'чтение каналов с учётом 16 бит');
 });
 
-test('r183: в приложении денойз поста не отключается флагом tileOpt.denoise=false', () => {
+test('r274: цвет по фото в приложении — последовательный r46, без tileOpt/поста r183', () => {
   const main = read('main.js');
-  assert.match(main, /const userDenoise = opt\.denoise !== false/);
-  assert.match(main, /opt: Object\.assign\(\{\}, tileOpt, \{ denoise: userDenoise \}\)/);
+  assert.equal(main.includes('photoColorAuto'), false, 'новая параллельная раскраска удалена');
+  assert.equal(main.includes('recolor-post'), false, 'поста/денойза r183 в main нет');
+  assert.equal(main.includes('tileOpt'), false);
+  assert.match(main, /runPhotoRecolor\(\{ src: srcAbs, dst: out/);
+  assert.match(main, /preload: r46Engine\('recolor-host-preload\.js'\)/);
 });
 
 // ---------- функциональный тест: шум на плотной поверхности убирается, граница двух цветов сохраняется ----------

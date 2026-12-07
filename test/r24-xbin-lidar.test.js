@@ -133,11 +133,14 @@ test('r24: прорежение, окно времени, другие номе�
 
 test('r24: связка — проверка доступа и поток в main, мост preload, диалог и команда в окне, проект без облака, сборка', () => {
   const main = read('main.js'), pre = read('preload.js'), app = read('renderer/app.js'), ext = read('renderer/lixel-tools-ext.js'), cmd = read('renderer/ui/commands.js');
-  // r273: сборку облака из сырого .xbin выполняет отдельное приложение r46 — обработчик сразу отвечает externalEngine.
-  assert.match(main, /ipcMain\.handle\('bim:xbinBuildCloud'[\s\S]{0,900}externalEngineResponse/);
-  assert.match(main, /function launchExternalScanEngine\(/);
+  // r274: сборка облака из сырого .xbin — буквальный код r46 ВНУТРИ приложения: r46-engine/xbin-lidar-worker.js
+  // (worker_threads) + цвет по фото r46-engine/recolor-core.js. Отдельного приложения и редиректов нет.
+  assert.match(main, /ipcMain\.handle\('bim:xbinBuildCloud'[\s\S]{0,8000}r46EngineWorker\('xbin-lidar-worker\.js'\)/);
+  assert.match(main, /r46EngineRequire\('xbin-project\.js'\)\.inspect\(abs\)/);
+  assert.match(main, /photoColorLas\(target, target, abs, posesText/);
+  assert.equal(/externalEngineResponse|launchExternalScanEngine|bim-twin-r46/.test(main), false, 'r274: редиректы в отдельное r46-приложение удалены');
   assert.match(main, /resolveAuthorizedFile\(event, String\(a\.path \|\| ''\), new Set\(\['\.xbin'\]\)\)/);
-  assert.match(main, /unpackedWorker\('xbin-lidar-worker\.js'\)/); assert.match(main, /ipcMain\.on\('bim:cancelXbinCloud'/);
+  assert.match(main, /r46EngineWorker\('xbin-lidar-worker\.js'\)/); assert.match(main, /ipcMain\.on\('bim:cancelXbinCloud'/);
   assert.match(main, /fs\.rmSync\(partFile, \{ force: true \}\)/); assert.match(main, /grantExistingFile\(sender\.id, target, \{ read: true \}\)/);
   assert.match(pre, /xbinBuildCloud: \(p, jobId, density(, opts)?\) => inv\('bim:xbinBuildCloud'/); assert.match(pre, /cancelXbinCloud:/); assert.match(pre, /'bim:xbinCloudProgress'/);
   assert.match(app, /window\.__bimXbinCloud = async function/); assert.match(app, /!r\.cloud && x\.lidarReady && r\.poses/);
@@ -146,6 +149,8 @@ test('r24: связка — проверка доступа и поток в mai
   const pkg = JSON.parse(read('package.json'));
   for (const f of ['xbin-lidar.js', 'xbin-lidar-worker.js']) { assert.ok(pkg.build.files.includes(f), f); assert.ok(pkg.build.asarUnpack.includes(f), f); }
   for (const f of ['xbin-core.js', 'recolor-core.js']) assert.ok(pkg.build.asarUnpack.includes(f), f);
+  assert.ok(pkg.build.files.includes('r46-engine/**'), 'r46-engine в files');
+  assert.ok(pkg.build.asarUnpack.includes('r46-engine/**'), 'r46-engine в asarUnpack');
   const XP = require('../xbin-project'); const d = tmpDir(); makeXbin(path.join(d, 'q.xbin'));
   fs.mkdirSync(path.join(d, 'project_data')); fs.writeFileSync(path.join(d, 'project_data', 'poses.csv'), posesCsv(T0, T0 + 2.2));
   const info = XP.inspect(path.join(d, 'q.xbin')); assert.strictEqual(info.xbin.lidarReady, true); assert.strictEqual(info.cloud, null); assert.ok(info.poses && info.poses.n > 5);

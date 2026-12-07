@@ -113,19 +113,15 @@ test('r54: утончение стен не стирает ступень 1,5 с
   assert.ok(rms < 0.0012, 'панели стали тоньше 1,2 мм: ' + (rms * 1000).toFixed(2) + ' мм');
 });
 
-test('r54: уплотнение в окне «Чистовая обработка» — галочка, выключатель и предупреждение видны', () => {
+test('r274: уплотнение по сырому лидару (r54) из чистовой обработки сканера удалено — опции r46', () => {
   const m = read('main.js');
-  assert.match(m, /densify: a\.densify !== false, densifyOpt: a\.densifyOpt && typeof a\.densifyOpt === 'object'/, 'выключатель доходит до обработки');
-  assert.match(m, /densifyWarning: r\.densifyWarning/, 'предупреждение уплотнения возвращается в окно');
+  assert.equal(m.includes('densify:'), false, 'r274: main не передаёт densify');
+  assert.equal(m.includes('densifyWarning'), false, 'r274: main не возвращает densifyWarning');
   const ui = read('renderer/lixel-tools-ext.js');
-  assert.match(ui, /key: 'densify', main: densifyReady, label: 'Заполнить просветы точками сырого лидара'/, 'галочка в окне');
-  assert.match(ui, /var densifyReady = !!\(xb && xb\.path\)/, 'видно, когда уплотнение возможно');
-  assert.match(ui, /densify: densifyOn, densifyOpt: o\.densifyOpt/, 'выбор окна уходит в обработку');
-  assert.match(ui, /else if \(densifyOn\) parts\.push\('уплотнение не выполнено'\)/, 'честный итог, если не вышло');
-  assert.match(ui, /parts\.push\('просветы заполнены \(\+' \+ nfmt\(st\.densify\.added\)/, 'итог: сколько точек добавлено');
-  assert.match(ui, /if \(res\.densifyWarning\) msg \+= '\\n\\nУплотнение не выполнено: '/, 'причина предупреждения в итоге');
-  // без .xbin галочки нет — не обещаем того, чего не будет
-  assert.match(ui, /showIf: function \(v\) \{ return densifyReady && v\.traj !== 'off' && v\.traj !== 'none'; \}/);
-  const w = read('scan-refine-worker.js');
-  assert.match(w, /o\.densify === false \|\| o\.noiseLevel === 'inspect'/, 'выключение и бережный режим уважаются');
+  assert.equal(ui.includes("key: 'densify'"), false, 'r274: галочки уплотнения в окне нет');
+  assert.equal(ui.includes('densifyReady'), false);
+  const core46 = read('r46-engine/scan-refine-core.js');
+  assert.equal(core46.includes('densify'), false, 'r46-движок без уплотнения');
+  const w46 = read('r46-engine/scan-refine-worker.js');
+  assert.equal(w46.includes('densify'), false, 'r46-worker без уплотнения');
 });

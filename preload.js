@@ -278,11 +278,10 @@ contextBridge.exposeInMainWorld('bimAPI', {
     ipcRenderer.on('bim:lixelPotreeProgress', listener);
     return () => { try { ipcRenderer.removeListener('bim:lixelPotreeProgress', listener); } catch (_) {} };
   },   // ревизия 23: файл .xbin → облако и траектория проекта Lixel
-  // ревизия 24: облако из сырого лидара .xbin (density: normal ≈ 40 млн, high ≈ 120 млн, all — все точки) с прогрессом и отменой
-  // ревизия 25: opts.refine — уточнение траектории по самому облаку (точнее, дольше)
-  // ревизия 36: opts.color — 'photo' (настоящий цвет по фото камер сканера) или 'gray' (яркость отражения лидара)
-  xbinBuildCloud: (p, jobId, density, opts) => inv('bim:xbinBuildCloud', { path: p, jobId, density, refine: !!(opts && opts.refine), fast: !(opts && opts.fast === false), color: opts && opts.color === 'gray' ? 'gray' : 'photo', edge: !(opts && opts.edge === false) }),
-  openExternalEngine: () => inv('bim:openExternalEngine'),   // r273: обработка сканера — в отдельном приложении bim-twin-r46
+  // r274: облако из сырого лидара .xbin — обработка буквальным кодом r46 ВНУТРИ приложения (отдельного r46-приложения нет):
+  // density: normal ≈ 40 млн (как в r46), high ≈ 120 млн, all — все точки; refine — уточнение траектории по облаку (r46);
+  // color: 'photo' — настоящий цвет по фото камер сканера (r46 recolor-core) или 'gray' — яркость отражения лидара.
+  xbinBuildCloud: (p, jobId, density, opts) => inv('bim:xbinBuildCloud', { path: p, jobId, density, refine: !!(opts && opts.refine), color: opts && opts.color === 'gray' ? 'gray' : 'photo', edge: !(opts && opts.edge === false) }),
   onXbinCloudProgress: (jobId, callback) => {
     if (typeof jobId !== 'string' || typeof callback !== 'function' || typeof ipcRenderer.on !== 'function') return () => {};
     const listener = (_event, payload) => { if (!payload || payload.jobId !== jobId) return; try { callback(payload.progress, payload.label); } catch (_) {} };
@@ -305,18 +304,8 @@ contextBridge.exposeInMainWorld('bimAPI', {
   },
   cancelPhotoColor: (jobId) => { if (typeof jobId === 'string' && jobId) snd('bim:cancelPhotoColor', { jobId }); },
   pickScanFolder: () => inv('bim:pickScanFolder'),   // ревизия 19: папка проекта сканера → облако + траектория
-  // r268: свой пайплайн BIM Twin (pipeline-auto, БЕЗ Lixel) — авто-обработка папки сканера в фоне.
-  // Главный процесс сам решает, что делать (сборка/цвет/доводка), шлёт прогресс по стадиям; цвет по фото камер
-  // идёт в главном процессе (декодер WebCodecs), тяжёлые стадии — в worker_threads.
-  autoProcessFolder: (payload) => inv('bim:autoProcessFolder', payload && typeof payload === 'object' ? payload : {}),
-  onAutoScanProgress: (jobId, callback) => {
-    if (typeof jobId !== 'string' || typeof callback !== 'function' || typeof ipcRenderer.on !== 'function') return () => {};
-    const listener = (_event, payload) => { if (!payload || payload.jobId !== jobId) return; try { callback(payload.progress, payload.label, payload); } catch (_) {} };
-    ipcRenderer.on('bim:autoScanProgress', listener);
-    let active = true;
-    return () => { if (!active) return; active = false; try { ipcRenderer.removeListener('bim:autoScanProgress', listener); } catch (_) {} };
-  },
-  cancelAutoScan: (jobId) => { if (typeof jobId === 'string' && jobId) snd('bim:cancelAutoScan', { jobId }); },
+  // r274: авто-обработки папки сканера (pipeline-auto) больше нет — сканер обрабатывает встроенный код r46
+  // через xbinBuildCloud/pickScanFolder (прогресс bim:xbinCloudProgress, отмена bim:cancelXbinCloud).
   dynamicClean: (payload) => inv('bim:dynamicClean', payload),
   onDynamicCleanProgress: (jobId, callback) => {
     if (typeof jobId !== 'string' || typeof callback !== 'function' || typeof ipcRenderer.on !== 'function') return () => {};

@@ -108,18 +108,15 @@ test('r143: ранний выход по MAD — iterations факт 1–2, ка
   assert.ok(afterFast <= afterBase * 1.10, 'fast потерял >10%: ' + afterFast + ' vs ' + afterBase);
 });
 
-test('r143: связка — галочка быстрого уточнения в окне, main/preload/worker, opt.fast в сборке', () => {
-  const app = read('renderer/app.js'), main = read('main.js'), pre = read('preload.js'), xl = read('xbin-lidar.js'), wr = read('xbin-lidar-worker.js'), pkg = JSON.parse(read('package.json'));
-  assert.match(app, /key: 'fast', label: 'Быстрое уточнение \(рекомендуется для длинных сканов\)', type: 'checkbox', value: mins >= 10/);
-  assert.match(app, /fast = v\.fast !== false/);
-  assert.match(app, /API\.xbinBuildCloud\(p, jobId, density, \{ refine, fast, color, edge \}\)/);
-  assert.match(pre, /fast: !\(opts && opts\.fast === false\)/);
-  assert.match(main, /refine: a\.refine === true, fast: a\.fast !== false/);
+test('r274: уточнение траектории — опции r46 (галочка refine, без быстрого профиля r143)', () => {
+  const app = read('renderer/app.js'), main = read('main.js'), pre = read('preload.js'), pkg = JSON.parse(read('package.json'));
+  assert.match(app, /key: 'refine', label: 'Уточнить траекторию по облаку \(точнее, дольше\)', type: 'checkbox', value: true/);
+  assert.match(app, /API\.xbinBuildCloud\(p, jobId, density, \{ refine, color, edge \}\)/);
+  assert.doesNotMatch(app, /key: 'fast'/);
+  assert.match(main, /refine: a\.refine === true, edge: a\.edge !== false \};/);
+  assert.doesNotMatch(main, /a\.fast/);
+  assert.doesNotMatch(pre, /opts\.fast/);
   assert.match(main, /refine: rf/);   // результат отдаёт сведения об уточнении
-  assert.match(main, /fast: !!r\.refine\.fast/);
-  assert.match(xl, /for \(const k of \['fast', 'iterations', 'regRate', 'longScan', 'iterationsLong', 'regRateLong'\]\) if \(o\[k\] !== undefined\) ro\[k\] = o\[k\]/);
-  assert.match(wr, /XL\.build\(xbinPath, posesText, outPath, opt/);
   assert.ok(pkg.build.files.includes('xbin-refine.js') && pkg.build.asarUnpack.includes('xbin-refine.js'));
-  // в главном процессе fast пробрасывается в opt сборки (и дальше — в xbin-refine через refineOpt)
-  const r = XL.build; assert.strictEqual(typeof r, 'function');
+  assert.ok(pkg.build.asarUnpack.includes('r46-engine/**'), 'r46-engine распаковывается для worker_threads');
 });

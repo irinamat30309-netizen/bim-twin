@@ -21,21 +21,22 @@ test('r181: «Цвет по фото» открывает результат б�
   assert.match(fn, /Цвет по фото: '\s*\+\s*\(ph\.points/, 'тост с процентом цветных точек');
 });
 
-test('r181: пост-обработка в приложении — worker_threads, не main-процесс', () => {
+test('r274: цвет по фото — буквально код r46 в скрытом окне, без параллельного поста в main', () => {
   const main = read('main.js');
-  const i = main.indexOf('async function photoColorAuto');
-  assert.ok(i > 0);
-  const fn = main.slice(i, main.indexOf('async function photoColorLas'));
-  assert.match(fn, /PP\.postParallel\(/, 'пост идёт через postParallel (worker_threads)');
-  assert.match(fn, /onProgress\(0\.87/, 'прогресс пост-обработки отдаётся в UI');
-  assert.doesNotMatch(fn, /await require\('\.\/recolor-post'\)\.postColor\(/, 'нет блокирующего postColor в main');
+  assert.match(main, /function runPhotoRecolor\(cfg, onProgress, job\)/);
+  assert.match(main, /preload: r46Engine\('recolor-host-preload\.js'\)/, 'preload цвета по фото — из r46-engine');
+  assert.match(main, /loadFile\(r46Engine\('recolor-host\.html'\)\)/, 'скрытое окно цвета — из r46-engine');
+  assert.match(main, /async function photoColorLas\(/);
+  assert.match(main, /runPhotoRecolor\(\{ src: srcAbs, dst: out, xbin: xbinAbs, posesText, tmpDir: tmp, opt: \{\} \}/);
+  assert.doesNotMatch(main, /recolor-parallel|recolor-post/, 'r274: нового параллельного поста в приложении нет — цвет по фото делает r46 recolor-core');
+  assert.equal(main.includes('photoColorAuto'), false, 'r274: photoColorAuto (новая параллельная раскраска) удалён');
 });
 
-test('r181: оценка места под параллельную раскраску учитывает пик 2× исходника', () => {
+test('r274: оценка места под цвет по фото — формула r46', () => {
   const main = read('main.js');
   const m = main.match(/function photoColorNeed\([\s\S]*?\n/);
   assert.ok(m, 'photoColorNeed есть');
   const fn = new Function(m[0] + '; return photoColorNeed;')();
-  assert.ok(fn(1e9, 3e7) > 2e9, 'на 1 ГБ облако нужно >2 ГБ места: ' + fn(1e9, 3e7));
-  assert.ok(fn(2.4e10, 6.4e8) > 5e10, 'на 24 ГБ / 640 млн точек нужно >50 ГБ: ' + fn(2.4e10, 6.4e8));
+  assert.equal(fn(1e9, 3e7), 1e9 * 1.05 + 3e7 * 21, 'r46: размер облака + 21 байт на точку');
+  assert.equal(fn(2.4e10, 6.4e8), 2.4e10 * 1.05 + 6.4e8 * 21);
 });

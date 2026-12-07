@@ -460,13 +460,12 @@
     return window.__bimOpenScanFolder();
   }
 
-  // r273: «Облако из .xbin» — буквальная обработка r46 выполняется в отдельном приложении bim-twin-r46
-  // (ярлыки «ОБРАБОТКА-СКАНЕРА-r46.bat» / «4-ОБЛАКО-ИЗ-XBIN.bat»). Новый движок сырой скан не обрабатывает.
+  // Ревизия 24: «Облако из .xbin» — облако из сырого лидара сканера Lixel (реализация — window.__bimXbinCloud в app.js)
   async function opXbinCloud() {
     var t = T(), api = t && t.api ? t.api() : null;
-    try { toast((window.__R46_ENGINE_MSG) || 'Обработка сканера выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»). Там: Импорт → «Облако из .xbin».'); } catch (e) {}
-    try { if (api && typeof api.openExternalEngine === 'function') api.openExternalEngine(); } catch (e) {}
-    return false;
+    if (!api || !api.pickXbin || typeof window.__bimXbinCloud !== 'function') { toast('Облако из .xbin собирается в десктоп-версии'); return; }
+    var px = await api.pickXbin(); if (!px || !px.ok || !px.path) { if (!(px && px.cancelled)) toast('Файл сканера не выбран'); return; }
+    return window.__bimXbinCloud(px.path);
   }
 
   // Ревизия 36: «Цвет по фото камер» — открытое облако LAS (серое облако из лидара .xbin) раскрашивается по кадрам камер сканера
@@ -496,12 +495,8 @@
     // ревизия 22: файл сканера .xbin (кадры камер) — цвет по фото, как в Lixel Studio
     var xb = null; if (api.findXbin) { try { var xr = await api.findXbin({ path: file }); xb = xr && xr.ok && xr.path ? xr : null; } catch (e) { xb = null; } }
     var xbName = xb ? String(xb.path).split(/[\\/]/).pop() : '';
-    // ревизия 54: окно обработки показывает, что уплотнение включено, и даёт его выключить (раньше — только параметром densify: false)
-    var densifyReady = !!(xb && xb.path);
-    var densifyNote = 'Просветы между точками карты на ровных местах (стены, пол, панели фасада) заполняются точками сырого лидара' +
-      (xbName ? ' из ' + xbName : '') + ', прижатыми к поверхности: светлые панели перестают быть «крапчатыми». Точки карты не меняются, ' +
-      'кромки, углы и провода не трогаются, новые точки получают цвет опоры. Нужна траектория с временем точек; шаг идёт последним, ' +
-      'точек обычно становится больше на 30–100 %, на диске нужно ещё около размера облака.';
+    // r274: чистовая обработка — ровно r46 (scan-refine-core.js): шум strong, тонкие поверхности, цвет, движущиеся
+    // объекты, сведение проходов и ровный цвет. Новых стадий (уплотнение по сырому лидару, сосульки, стекло, тон) нет.
     var photoOpts = (xb ? [{ value: 'auto', label: 'Да, по кадрам камер ' + xbName + (xb.size ? ' (' + (xb.size / 1073741824).toFixed(1) + ' ГБ)' : '') }] : [])
       .concat(api.pickXbin ? [{ value: 'pick', label: 'Да, выбрать файл сканера .xbin…' }] : []).concat([{ value: 'off', label: 'Нет — оставить цвет облака' }]);
     var values = await ((window.__lxKit && window.__lxKit.form) ? window.__lxKit.form({
@@ -512,47 +507,22 @@
         { key: 'target', main: true, label: 'Результат', type: 'select', value: 'replace', options: [{ value: 'replace', label: 'Заменить открытый файл ' + fname }, { value: 'new', label: 'Сохранить в новый файл…' }] },
         { key: 'backup', label: 'Оставить копию исходного файла (<имя>-original.las)', type: 'checkbox', value: true, showIf: function (v) { return v.target === 'replace'; },
           hint: 'Без копии исходный скан будет удалён без возможности вернуть.' },
-        { key: 'photo', main: !!xb, label: 'Цвет по фото', type: 'select', value: 'off', options: photoOpts,
+        { key: 'photo', main: !!xb, label: 'Цвет по фото', type: 'select', value: xb && !o.photoOff ? 'auto' : 'off', options: photoOpts,
           hint: 'Каждая точка заново получает цвет из 12-Мп кадров двух камер сканера (файл .xbin в папке проекта Lixel): по ближайшим и самым резким кадрам, с учётом заслонений; оператор и прохожие в кадре отбрасываются. Нужны время точек и траектория poses.csv, на диске — ещё около 1,7 размера файла. Занимает примерно минуту на минуту съёмки.' },
-        { key: 'densify', main: densifyReady, label: 'Заполнить просветы точками сырого лидара' + (xbName ? ' (' + xbName + ')' : ''), type: 'checkbox', value: false,
-          showIf: function (v) { return densifyReady && v.traj !== 'off' && v.traj !== 'none'; }, hint: densifyNote },
         { key: 'align', label: 'Свести проходы (исправить дрейф)', type: 'checkbox', value: true,
           hint: 'Повторные проходы realtime-карты сдвинуты на 2–4 см: рамы двоятся, у окон и арматуры «ореол». Поправка ищется по времени точек (как при пересчёте в Lixel Studio); с траекторией точнее.' },
-        { key: 'alignGauge', label: 'Не уводить облако: опора — середина съёмки', type: 'checkbox', value: false, showIf: function (v) { return v.align !== false; },
-          hint: 'По умолчанию сведение закрепляет начало съёмки: поздние проходы уезжают вместе с исправлением дрейфа, и облако в среднем смещается (на реальном скане — до ~1 см). С этой галочкой опорой становится середина съёмки: типичная поверхность остаётся на месте, а проходы всё равно сводятся — важно, когда по облаку меряют и сверяют с эталоном.' },
         { key: 'traj', label: 'Убрать движущиеся объекты', type: 'select', value: found ? 'auto' : 'none', options: trajOpts,
           hint: 'Нужно время точек (GPS time) в LAS. Траектория сканера (<проект Lixel>/project_data/poses.csv) не обязательна, с ней находится больше.' },
         { key: 'level', label: 'Строгость', type: 'select', value: 'normal', options: [{ value: 'strict', label: 'Строго — только уверенные' }, { value: 'normal', label: 'Обычно' }, { value: 'loose', label: 'Мягко — больше, с риском задеть лишнее' }], showIf: function (v) { return v.traj !== 'off'; } },
-        { key: 'dynProfile', label: 'Поиск людей: профиль', type: 'select', value: 'auto', showIf: function (v) { return v.traj !== 'off'; },
-          options: [
-            { value: 'auto', label: 'Быстро — рекомендуется для больших облаков (>200 млн)' },
-            { value: 'exact', label: 'Точно — медленнее, на больших облаках в разы дольше' }
-          ],
-          hint: 'Быстрый профиль (воксель 22 см, реже лучи, меньше блоков) включается автоматически для облаков крупнее 200 млн точек: ~2–3 мин на 600 млн вместо ~10. Точный — для небольших облаков и спорных случаев.' },
         { key: 'noise', label: 'Убрать шум', type: 'checkbox', value: true },
-        { key: 'icicles', label: 'Убрать «сосульки» под кромками навесов и окон', type: 'checkbox', value: false, showIf: function (v) { return !!v.noise; },
-          hint: 'Редкая вертикальная «бахрома» под кромками: узкая по горизонтали, вытянутая вниз, под плотной поверхностью сверху. На реальной съёмке снимает около 0,45 % точек. Трубы, кабели и стойки не трогаются (они плотнее вдоль высоты), но на необычной геометрии проверьте результат перед сохранением.' },
-        { key: 'glass', label: 'Убрать слой за стеклом (отражения в окнах)', type: 'checkbox', value: true, showIf: function (v) { return !!v.noise; },
-          hint: 'Тонкая параллельная плёнка точек в 3–10 см позади плотной плоскости — отражение в стекле. Убирается только тонкая плёнка (разброс меньше 3 см), которая в 50 раз реже основной плоскости; откосы, ниши и трубы остаются. Включено по умолчанию: на реальной съёмке снимает около 0,015 % точек.' },
         { key: 'noiseLevel', label: 'Сила очистки шума', type: 'select', value: 'strong', options: [{ value: 'soft', label: 'Мягко — только заведомый мусор' }, { value: 'normal', label: 'Обычно' }, { value: 'strong', label: 'Сильно (рекомендуется) — чёткая картинка' }, { value: 'max', label: 'Максимум — самая чистая картинка' }],
           showIf: function (v) { return !!v.noise; }, hint: 'Удаляются одиночные точки, «туман» и «лучи» за кромками и стеклом, мелкие облачка и «пыль» в 1–8 см перед стенами и полом; арматура, рамы и кабели защищены. «Максимум» может задеть провода тоньше 5 мм и самые редкие дальние участки.' },
         { key: 'thin', label: 'Тонкие чёткие поверхности (стены, пол, потолок)', type: 'checkbox', value: true, hint: 'Точки плоских участков ложатся на локальную плоскость: слой 5–10 мм становится тоньше миллиметра. Углы, трубы и мелкие детали не трогаются.' },
         { key: 'color', label: 'Исправить пёстрые точки', type: 'checkbox', value: true, hint: 'Белые и цветные одиночные точки (блики, пиксели неба) и «соль с перцем» приводятся к цвету поверхности; точки без цвета (чёрное зерно) получают цвет соседей, в тени остаются тёмными. Швы плитки и кладки не размываются.' },
         { key: 'colorBalance', label: 'Ровный цвет: яркость проходов и баланс белого', type: 'checkbox', value: true, showIf: function (v) { return !!v.color; },
           hint: 'Камера сканера меняет экспозицию: поздние проходы темнее, стена становится «рябой». Яркость проходов выравнивается — по всему облаку и в каждом месте, серые поверхности становятся серыми, тёмное облако осветляется тоновой кривой, как в Lixel Studio: середина ярче, тени не «молочные».' },
-        { key: 'tone', label: 'Тон', type: 'select', value: 'lixel', showIf: function (v) { return !!v.color && !!v.colorBalance; },
-          options: [{ value: 'lixel', label: 'Как в Lixel Studio — светлее (рекомендуется)' }, { value: 'raw', label: 'Как снято — без осветления' }],
-          hint: 'Кривая «как в Lixel» осветляет облако примерно в 1,4 раза к цвету карты сканера (на реальной съёмке яркость 80 → 115): так выглядит экспорт Lixel Studio. «Как снято» оставляет цвет карты без осветления — темнее, но без риска пересветить светлые панели. Баланс белого и выравнивание проходов работают в обоих случаях.' }
       ] }) : Promise.resolve(null));
     if (!values) return;
-    // r273: цвет по фото из .xbin и уплотнение по сырому лидару — это обработка сканера; она выполняется только
-    // в BIM Twin r46 (буквальная обработка r46). В новом приложении опции по умолчанию выключены, явный выбор ведёт в r46.
-    if ((values.photo && values.photo !== 'off') || values.densify === true) {
-      try { toast('Цвет по фото камер и уплотнение по сырому лидару — обработка сканера: она выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»).'); } catch (e) {}
-      try { if (api && typeof api.openExternalEngine === 'function') api.openExternalEngine(); } catch (e) {}
-      return;
-    }
-    values.photo = 'off'; values.densify = false;
     var inPlace = values.target !== 'new', keepBackup = !inPlace || values.backup !== false;
     if (inPlace && !keepBackup && window.__lxKit && window.__lxKit.ask) {
       var sure = false; try { sure = await window.__lxKit.ask({ title: 'Заменить файл без копии?', message: 'Исходный файл ' + fname + ' будет заменён обработанным, копия не сохранится. Продолжить?', okLabel: 'Заменить', cancelLabel: 'Отмена' }); } catch (e) { sure = false; }
@@ -572,19 +542,12 @@
       if (!posesPath) { var pk2 = await api.pickTrajectory(); if (!pk2 || !pk2.ok || !pk2.path) { toast('Для цвета по фото нужна траектория poses.csv'); return; } posesPath = pk2.path; }
     }
     var jobId = 'ref' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), res = null, stopSub = null;
-    // ревизия 54: уплотнение включается галочкой в окне; без траектории и .xbin его не бывает
-    var densifyWanted = densifyReady && values.densify !== false;
-    var densifyOn = densifyWanted && values.traj !== 'off' && values.traj !== 'none';
     await run('Чистовая обработка…', async function (setPct) {
       // r267: третий аргумент — срок текущей стадии (мс): карточка показывает его вместо линейной экстраполяции по общей доле
       if (api.onRefineScanProgress) stopSub = api.onRefineScanProgress(jobId, function (f, lab, etaMs) { setPct(0.02 + 0.97 * f, lab || 'Обработка…', etaMs); });
       try {
-        res = await api.refineScan({ path: file, posesPath: posesPath, dynamic: dyn, dynOpts: DYN_LEVELS[values.level] || DYN_LEVELS.normal, dynProfile: values.dynProfile === 'exact' ? 'exact' : 'auto', noise: !!values.noise, noiseLevel: values.noiseLevel || 'strong',
-          thin: !!values.thin, color: !!values.color, align: values.align !== false, colorBalance: !!values.color && values.colorBalance !== false, photo: photo, xbinPath: xbinPath, inPlace: inPlace, keepBackup: keepBackup, jobId: jobId,
-          alignGauge: values.alignGauge ? 'median' : 'start',
-          tone: values.tone === 'raw' ? 'raw' : 'lixel',
-          icicles: !!values.icicles, glass: !!values.glass,
-          densify: densifyOn, densifyOpt: o.densifyOpt });
+        res = await api.refineScan({ path: file, posesPath: posesPath, dynamic: dyn, dynOpts: DYN_LEVELS[values.level] || DYN_LEVELS.normal, noise: !!values.noise, noiseLevel: values.noiseLevel || 'strong',
+          thin: !!values.thin, color: !!values.color, align: values.align !== false, colorBalance: !!values.color && values.colorBalance !== false, photo: photo, xbinPath: xbinPath, inPlace: inPlace, keepBackup: keepBackup, jobId: jobId });
       } finally { if (stopSub) { try { stopSub(); } catch (e) {} } }
     }, { onCancel: function () { try { api.cancelRefineScan(jobId); } catch (e) {} } });
     if (!res) return;
@@ -596,12 +559,7 @@
     if (values.align !== false && al && !al.skipped) parts.push(al.gauge === 'median' ? 'проходы сведены (опора — середина)' : 'проходы сведены');
     if (photo) parts.push(res.photo ? 'цвет по фото' : 'цвет по фото не применён');
     if (values.thin || values.color) parts.push('стены и цвет выровнены');
-    if (st.densify) parts.push('просветы заполнены (+' + nfmt(st.densify.added) + ' точек)');
-    else if (densifyOn) parts.push('уплотнение не выполнено');
-    else if (densifyWanted) parts.push('уплотнение пропущено: нет траектории');
-    else if (densifyReady) parts.push('уплотнение выключено');
     var msg = 'Готово за ' + Math.max(1, Math.round((st.ms || 0) / 1000)) + ' с: ' + parts.join(', ') + '.';
-    if (res.densifyWarning) msg += '\n\nУплотнение не выполнено: ' + res.densifyWarning + ' Остальная обработка сохранена.';
     var k = window.__lxKit;
     if (inPlace && res.inPlace) {
       // файл заменён — сразу показываем обработанное облако (кеш старого облака сбрасывается)

@@ -25,16 +25,15 @@ test('r194: autoProfile — >200M включает быстрый профиль
   assert.strictEqual(keep.voxel, 0.1);
 });
 
-test('r194: штатная чистовая использует autoProfile и пробрасывает dynProfile из UI/main', () => {
+test('r194: штатная чистовая — режим r46 (без dynProfile из нового пайплайна)', () => {
+  // корневой модуль нового пайплайна ещё содержит autoProfile (его используют другие инструменты/тесты),
   const w = read('scan-refine-worker.js');
   assert.match(w, /D\.autoProfile/);
-  assert.match(w, /dynProfile: o\.dynProfile/);
-  assert.match(w, /dynStats\.profile/);
-  assert.match(w, /\(быстро\)/);
+  // но обработка сканера идёт кодом r46, где профиля r194 нет
+  const w46 = read('r46-engine/scan-refine-worker.js');
+  assert.equal(w46.includes('autoProfile'), false, 'r46-движок чистовой без профиля r194');
   const main = read('main.js');
-  assert.match(main, /dynProfile: a\.dynProfile === 'exact' \? 'exact' : 'auto'/);
+  assert.equal(main.includes('dynProfile:'), false, 'r274: main не передаёт dynProfile (опции r46)');
   const ui = read('renderer/lixel-tools-ext.js');
-  assert.match(ui, /key: 'dynProfile'/);
-  assert.match(ui, /Быстро — рекомендуется для больших облаков/);
-  assert.match(ui, /dynProfile: values\.dynProfile === 'exact' \? 'exact' : 'auto'/);
+  assert.equal(ui.includes("key: 'dynProfile'"), false, 'r274: в окне чистовой нет профиля r194');
 });

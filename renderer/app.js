@@ -989,130 +989,36 @@
       window.__bimOpenCloudPath(p, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
     }).catch(function () {});
   }
-  // r273: обработка сканера — буквально движок r46 (отдельное приложение bim-twin-r46). Новый движок сырой скан
-  // не обрабатывает: команды «Облако из .xbin» / «Открыть папку сканера» / «Чистовая обработка» ведут в r46
-  // (ярлыки «ОБРАБОТКА-СКАНЕРА-r46.bat» / «4-ОБЛАКО-ИЗ-XBIN.bat»). Импорт готовых облаков не затронут.
-  var R46_ENGINE_MSG = 'Обработка сканера выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»). Там: Импорт → «Облако из .xbin». Новое приложение показывает и импортирует готовые облака.';
-  function r46ExternalEngine(r) {
-    try { toast((r && r.message) || R46_ENGINE_MSG); } catch (e) {}
-    try { if (API && typeof API.openExternalEngine === 'function') Promise.resolve(API.openExternalEngine()).catch(function () {}); } catch (e) {}
-    return false;
-  }
   // Ревизия 19: «Папка сканера» — облако и траектория находятся в папке проекта сами
   window.__bimOpenScanFolder = async function () {
     if (!API || typeof API.pickScanFolder !== 'function') { toast('Открытие папки сканера доступно в десктоп-версии'); return false; }
     await ensureProjectFolder();
     let r = null; try { r = await API.pickScanFolder(); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { if (!(r && r.cancelled)) toast((r && r.message) || 'Не удалось открыть папку'); return false; }
-    // r273: сырой скан — обработка только в r46-движке (буквальная обработка r46), новый пайплайн не запускается.
-    if (r.externalEngine) return r46ExternalEngine(r);
-    // r268: свой пайплайн BIM Twin (БЕЗ Lixel). Сырой скан (только .xbin/poses или сырой LAS) — окно спрашивает
-    // и запускает авто-обработку: сборка/цвет по фото/доводка → map.las. Качество честно помечается «приближённо».
-    if (r.needsAuto && r.dir) return r46ExternalEngine(r);   // r273: авто-обработка сырого скана — только в r46
+    // r274: свой авто-пайплайн (pipeline-auto) удалён — в папке сканера только готовые обработанные данные (1:1)
+    // или встроенная обработка r46 для сырого .xbin+poses (needsBuild ниже).
     if (r.needsConvert && r.dir) {
       const cv = await window.__bimConvertPotree(r.dir);
       if (!cv || !cv.ok) return false;
       return window.__bimOpenCloudPath(cv.path, { fresh: true });
     }
-    // r273: в папке только сырой .xbin и траектория — сборку облака выполняет r46-движок (буквальная обработка r46).
-    if (r.needsBuild && r.xbinPath) return r46ExternalEngine(r);
+    // r255: в папке нет ни облака, ни map_potree — только сырой .xbin и траектория. Собираем облако из лидара,
+    // красим его по фото кадров и сохраняем map.las рядом с .xbin (папка уже открыта пользователем через диалог).
+    if (r.needsBuild && r.xbinPath) {
+      toast('В папке только сырые данные сканера (.xbin) — собираю облако из лидара и сохраняю map.las…');
+      const built = await window.__bimOpenXbin(r.xbinPath, { mapLas: true });
+      if (!built) toast('Не удалось собрать облако из сырых данных .xbin');
+      return built;
+    }
     // r268: подпись качества — «1:1 (обработанные данные)» vs «приближённо (свой пайплайн BIM Twin)»
     const ql = r.qualityLabel ? ' · ' + r.qualityLabel : '';
     toast('Найдено облако ' + r.name + ql + (r.trajectoryName ? ' · траектория ' + r.trajectoryName : ' · траектория не найдена (движущиеся объекты ищутся по времени точек)'));
     return window.__bimOpenCloudPath(r.path, { fresh: true });
   };
-  // r268: подтверждение и запуск авто-обработки сырого скана своим пайплайном BIM Twin (pipeline-auto, без Lixel).
-  // Главный процесс сам выполняет стадии (сборка → цвет по фото камер → чистка → уплотнение → проверка) и пишет map.las;
-  // окно показывает прогресс по стадиям с отменой и после успеха открывает готовое облако.
-  window.__bimAutoProcessFolder = async function (r) {
-    // r273: авто-обработка сырого скана (r268) в новом приложении отключена — обработка сканера только в r46-движке.
-    return r46ExternalEngine(r);
-    if (!API || typeof API.autoProcessFolder !== 'function') { toast('Авто-обработка доступна в десктоп-версии'); return false; }
-    r = r || {};
-    var plan = r.plan || {};
-    var steps = Array.isArray(plan.steps) ? plan.steps : [];
-    var mins = Number(plan.estimateMinutes) > 0 ? Math.round(Number(plan.estimateMinutes)) : 0;
-    var qualityLabel = r.qualityLabel || 'Приближённо (свой пайплайн BIM Twin, без Lixel)';
-    var msg = 'Сырой скан — обработать автоматически? Качество: ' + qualityLabel +
-      '. Это НЕ 1:1: приложение само соберёт облако и доведёт его своими модулями; движок Lixel не запускается.' +
-      (steps.length ? ' Этапы: ' + steps.map(function (s) { return s.label || s.id; }).join(' → ') + '.' : '') +
-      (mins ? ' Время ~' + mins + ' мин (зависит от размера скана и компьютера).' : '') +
-      (r.xbinName ? ' Сырые данные: ' + r.xbinName + (r.posesName ? ', траектория ' + r.posesName : '') + '.' : '');
-    // r269: пользователь выбрал папку сканера — обрабатываем СРАЗУ, без вопросов.
-    // Нативные confirm/prompt запрещены; прогресс и отмена — во встроенной карточке.
-    var go = true;
-    try { toast('Автоматическая обработка скана запущена · ' + qualityLabel + (mins ? ' · ~' + mins + ' мин' : '')); } catch (e) {}
-    var jobId = 'auto-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-    var PR = window.__lxProgress;
-    var stop = null, unsub = null, cancelled = false, lastLabel = 'Обработка…';
-    if (PR && PR.begin) {
-      stop = PR.begin('Авто-обработка скана · приближённо (без Lixel)', {
-        onCancel: function () { cancelled = true; try { if (API.cancelAutoScan) API.cancelAutoScan(jobId); } catch (e) {} }
-      });
-    }
-    if (typeof API.onAutoScanProgress === 'function') {
-      try {
-        unsub = API.onAutoScanProgress(jobId, function (f, label, info) {
-          try {
-            if (info && info.phase === 'stage') return;   // стадии не двигают шкалу — только подписи в прогрессе
-            if (label) lastLabel = label;
-            if (stop && stop.set) stop.set(Math.max(0, Math.min(1, Number(f) || 0)), label || lastLabel);
-          } catch (e) {}
-        });
-      } catch (e) {}
-    }
-    var res = null;
-    try {
-      res = await API.autoProcessFolder({ dir: r.dir, profile: 'ideal', xbinPath: r.xbinPath || undefined, posesPath: r.posesPath || undefined, outPath: r.outputPath || r.mapLasPath || undefined, mode: r.mode || undefined, jobId: jobId });
-    } catch (e) { res = { ok: false, message: String((e && e.message) || e) }; }
-    finally {
-      try { if (typeof unsub === 'function') unsub(); } catch (e) {}
-      try { if (stop) stop(); } catch (e) {}
-    }
-    if (cancelled || (res && res.cancelled)) { toast('Авто-обработка отменена — файлы в папке скана не изменены'); return false; }
-    if (!res || !res.ok || !res.path) {
-      toast('Авто-обработка не удалась: ' + String((res && (res.message || res.error)) || 'неизвестная ошибка'));
-      return false;
-    }
-    var ql = res.qualityLabel || qualityLabel;
-    var pts = Number(res.points) || 0;
-    toast('Готово (' + ql + '): ' + (res.name || 'map.las') + (pts ? ' · ' + fmtMln(pts) + ' млн точек' : ''));
-    if (Array.isArray(res.warnings) && res.warnings.length) {
-      try { setTimeout(function () { toast(res.warnings[0]); }, 1800); } catch (e) {}
-    }
-    var opened = await window.__bimOpenCloudPath(res.path, { fresh: true, skipPreview: true, noAllAsk: true, forceParts: true });
-    if (!opened) toast('Облако обработано и сохранено, но не открылось: ' + res.path);
-    return opened;
-  };
-  // Ревизия 23: файл .xbin (сырые данные сканера Lixel) — показывается облако проекта (экспорт Lixel Studio или map.las),
-  // траектория и .xbin подключаются сами: движущиеся объекты, «Цвет по фото сканера» в Автоочистке.
-
-  // r254: авто-конвертация родного облака Lixel (potree) в LAS и открытие — для «папки сканера» и .xbin.
-  window.__bimConvertPotree = async function (dir) {
-    if (!API || typeof API.convertLixelPotree !== 'function') { toast('Конвертация облака Lixel доступна в десктоп-версии'); return null; }
-    let unsub = null;
-    try {
-      if (typeof API.onLixelPotreeProgress === 'function') unsub = API.onLixelPotreeProgress((p) => {
-        try {
-          const f = Math.max(0, Math.min(1, Number(p && p.progress) || 0));
-          toast('Lixel → LAS: ' + Math.round(f * 100) + '% ' + String((p && p.label) || ''));
-        } catch (_) {}
-      });
-    } catch (_) {}
-    try {
-      const r = await API.convertLixelPotree(dir);
-      if (!r || !r.ok) { toast((r && r.message) || 'Не удалось конвертировать облако Lixel'); return null; }
-      toast('Облако Lixel готово (1:1, обработанные данные): ' + (r.name || 'map.las'));
-      return r;
-    } finally { try { if (unsub) unsub(); } catch (_) {} }
-  };
-
   window.__bimOpenXbin = async function (p, optsIn) {
     if (!API || typeof API.openXbin !== 'function') { toast('Файлы .xbin открываются в десктоп-версии'); return false; }
     let r = null; try { r = await API.openXbin(p); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { toast((r && r.message) || 'Не удалось прочитать файл .xbin'); return false; }
-    // r273: папка только с сырыми данными (.xbin + poses) — облако собирает r46-движок, новое приложение не обрабатывает скан.
-    if (r.externalEngine || r.needsBuild) return r46ExternalEngine(r);
     const x = r.xbin || {}, kit = window.__lxKit, parts = [];
     // r255: папка скана без map.las и без map_potree — единственный источник облака здесь .xbin + poses.csv:
     // после сборки сохраняем map.las рядом с .xbin (если папка открыта через диалог) и открываем готовое облако.
@@ -1127,9 +1033,14 @@
     parts.push('Сканер: ' + (x.model || 'XGRIDS Lixel') + (x.lidar ? ', лидар ' + x.lidar : '') + (x.cams ? ', камер: ' + x.cams + (x.camRes ? ' (' + x.camRes + ')' : '') : '') + ', файл ' + gb(x.size || 0) + '.');
     if (r.poses && r.poses.n) parts.push('Съёмка: ' + Math.max(1, Math.round((r.poses.duration || 0) / 60)) + ' мин, путь ' + Math.round(r.poses.length || 0) + ' м (траектория ' + r.poses.name + ').');
     if (!r.cloud && x.lidarReady && r.poses && r.poses.n && typeof API.xbinBuildCloud === 'function') {   // ревизия 24: облако из сырого лидара
-      return r46ExternalEngine(r);   // r273: сборка из сырого .xbin — только в r46-движке
+      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true, mapLas });
     }
-    if (!r.cloud) return r46ExternalEngine(r);   // r273: готового облака нет — сырой скан обрабатывает только r46-движок
+    if (!r.cloud) {
+      const msg = parts.join(' ') + ' В папке проекта нет облака точек. В .xbin записаны сырые данные (пакеты лидара, IMU, кадры камер)' + (x.lidarReady ? ' — облако из них собирается по траектории сканера project_data/poses.csv, а её в папке проекта нет.' : ' — облако из них собирает SLAM-пересчёт в Lixel Studio.');
+      // r246: готового облака нет — собираем его из сырых данных лидара автоматически (фотоцвет)
+      toast('Готового облака нет — собираю облако из данных .xbin (фотоцвет)…');
+      return window.__bimXbinCloud(p, r, parts.join(' '), { silent: true, mapLas });
+    }
     const c = r.cloud, KIND = { studio: 'экспорт Lixel Studio', realtime: 'облако реального времени со сканера', other: 'облако проекта' };
     parts.push('Облако: ' + c.name + ' — ' + (KIND[c.kind] || KIND.other) + (c.points ? ', ' + fmtMln(c.points) + ' млн точек' : '') + ', ' + gb(c.size || 0) + '.');
     if (r.others && r.others.length) parts.push('Есть ещё: ' + r.others.map(o => o.name).join(', ') + '.');
@@ -1168,9 +1079,6 @@
   // Ревизия 24: облако из сырого лидара .xbin (в папке проекта нет map.las / экспорта Lixel Studio, или нужно своё облако).
   // Точки лидара переводятся в координаты проекта по траектории poses.csv и калибровкам из .xbin; результат — LAS рядом с .xbin.
   window.__bimXbinCloud = async function (p, info, lead, opts) {
-    // r273: новая сборка облака из .xbin отключена — буквальная обработка r46 выполняется в приложении bim-twin-r46.
-    await ensureProjectFolder();
-    return r46ExternalEngine(info);
     if (!API || typeof API.xbinBuildCloud !== 'function') { toast('Облако из .xbin собирается в десктоп-версии'); return false; }
     await ensureProjectFolder();
     if (!info) { try { info = await API.openXbin(p); } catch (e) { info = { ok: false, message: String((e && e.message) || e) }; } }
@@ -1180,36 +1088,34 @@
     if (!info.poses || !info.poses.n) { toast('Рядом с .xbin не найдена траектория project_data/poses.csv — без неё облако не собрать'); return false; }
     const kit = window.__lxKit, mins = Math.max(1, Math.round((info.poses.duration || 0) / 60));
     const allMln = Math.max(1, Math.round((info.poses.duration || 0) * 0.36));   // L2 Pro: ~360 тыс. точек/с после фильтра дальности
-    // r179: для очень длинных сканов (>30 мин) уточнение по умолчанию выключено — иначе сборка 35-мин скана
-    // с refine идёт ~22+ мин; пользователь может включить галку, если нужно качество.
-    let density = 'all', refine = true, fast = true, color = x.photoReady ? 'photo' : 'gray', edge = true, finish = true;
+    // r274: значения по умолчанию — ровно r46: 40 млн точек (normal), уточнение траектории включено, фильтр краёв
+    // включён, цвет по фото камер, сразу Чистовая обработка. Быстрого уточнения в r46 нет.
+    let density = 'normal', refine = true, color = x.photoReady ? 'photo' : 'gray', edge = true, finish = true;
     // r246: автоматическая сборка без диалогов (обычная плотность, без долгого уточнения траектории)
-    if (opts && opts.silent) { density = 'normal'; refine = false; fast = true; }
+    if (opts && opts.silent) { density = 'normal'; refine = false; }
     if (!(opts && opts.silent) && kit && kit.form) {
       const v = await kit.form({ title: 'Облако из сырого лидара (.xbin)', okLabel: 'Собрать облако', wide: true,
         message: (lead ? lead + ' ' : '') + 'Точки лидара переводятся в координаты проекта по траектории сканера (' + info.poses.name + ', ' + mins + ' мин) и калибровкам из .xbin. Результат — LAS рядом с .xbin со временем точек: после сборки работают «Движущиеся объекты» и «Автоочистка».' + (x.photoReady ? ' Лидар сам по себе цвета не видит (только яркость отражения — серое облако), поэтому настоящий цвет точкам даётся по кадрам камер сканера из того же .xbin (около 1 минуты на 10–15 млн точек; серое облако можно раскрасить и потом).' : ' Камер в .xbin нет — облако будет серым (яркость отражения лидара).'),
-        hint: 'Поза сканера между точками траектории (5 раз в секунду) дополняется гироскопом IMU из .xbin, а уточнение по облаку подгоняет траекторию так, чтобы стены и пол из разных проходов совпали: поверхности тоньше, чем в map.las со сканера. Отражения от корпуса сканера убираются. Сборка идёт в фоне: без уточнения — около 1 минуты на 5–10 минут съёмки, с быстрым уточнением — примерно как длилась съёмка (15 минут съёмки — около 15–20 минут), без него — в 2,5–3,5 раза дольше.',
-        fields: [{ key: 'density', label: 'Плотность', type: 'select', value: 'all', options: [
+        hint: 'Поза сканера между точками траектории (5 раз в секунду) дополняется гироскопом IMU из .xbin, а уточнение по облаку подгоняет траекторию так, чтобы стены и пол из разных проходов совпали: поверхности тоньше, чем в map.las со сканера. Отражения от корпуса сканера убираются. Это обработка r46: сборка идёт в фоне, без уточнения — около 1 минуты на 5–10 минут съёмки, с уточнением — немного дольше, чем длилась съёмка.',
+        fields: [{ key: 'density', label: 'Плотность', type: 'select', value: 'normal', options: [
           { value: 'normal', label: 'Обычная — до 40 млн точек (до 1,4 ГБ)' },
           { value: 'high', label: 'Высокая — до 120 млн точек (до 4 ГБ)' },
           { value: 'all', label: 'Все точки — около ' + allMln + ' млн (' + (allMln * 34 / 1024).toFixed(1).replace('.', ',') + ' ГБ)' + (allMln * 1e6 > gpuPointBudget() ? ', на экране — до ' + fmtMln(gpuPointBudget()) + ' млн' : '') }] },
           { key: 'refine', label: 'Уточнить траекторию по облаку (точнее, дольше)', type: 'checkbox', value: true },
-          // ревизия 143: быстрое уточнение (2 итерации, regRate 12000, ранний выход по сходимости)
-          { key: 'fast', label: 'Быстрое уточнение (рекомендуется для длинных сканов)', type: 'checkbox', value: mins >= 10, hint: 'Уточнение траектории по облаку идёт по окнам 20 с; на длинных сканах (больше 10 минут) быстрое уточнение по умолчанию: 2 итерации вместо 3, в 1,7 раза меньше опорных точек и ранний выход, когда очередная итерация уже не улучшает совпадение поверхностей. По времени — примерно как длительность съёмки (15 минут съёмки — около 15–20 минут), без него — в 2,5–3,5 раза дольше. Точность стен/пола остаётся в пределах десятых долей миллиметра.' },
           // ревизия 37: чистое облако, как в Lixel Studio — фильтр краёв при сборке и Чистовая обработка сразу после неё
           { key: 'edge', label: 'Убрать «бахрому» у краёв и пыль в воздухе', type: 'checkbox', value: true, hint: 'Смешанные отражения на краях предметов (хвосты точек за рамами, столбами, людьми) и одиночные скачки дальности (пыль, капли, блики) отбрасываются по соседним точкам того же луча лидара. Ровные поверхности, в том числе пол и фасад под острым углом, не страдают.' },
           { key: 'finish', label: 'Сразу Чистовая обработка (шум, движущиеся объекты, тонкие стены)', type: 'checkbox', value: true, hint: 'После сборки откроется Чистовая обработка с настройками, как у экспорта Lixel Studio: шум «Сильно», прохожие и машины, тонкие стены и пол, ровный цвет. Её можно запустить и позже: вкладка «Облако» → «Чистовая обработка».' }]
           .concat(x.photoReady ? [{ key: 'color', label: 'Цвет точек', type: 'select', value: 'photo', options: [
             { value: 'photo', label: 'Настоящий, по фото камер (дольше)' },
             { value: 'gray', label: 'Серый, яркость лидара (быстро)' }] }] : []) });
-      if (!v) return false; density = v.density || 'normal'; refine = v.refine !== false; fast = v.fast !== false; edge = v.edge !== false; finish = v.finish !== false; if (x.photoReady) color = v.color === 'gray' ? 'gray' : 'photo';
+      if (!v) return false; density = v.density || 'normal'; refine = v.refine !== false; edge = v.edge !== false; finish = v.finish !== false; if (x.photoReady) color = v.color === 'gray' ? 'gray' : 'photo';
     }
     const jobId = 'xl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
     const PR = window.__lxProgress;
     const stop = PR && PR.begin ? PR.begin('Облако из .xbin', { onCancel: () => { if (API.cancelXbinCloud) API.cancelXbinCloud(jobId); } }) : null;
     const unsub = typeof API.onXbinCloudProgress === 'function' ? API.onXbinCloudProgress(jobId, (f, lab) => { try { if (stop && stop.set) stop.set(Number(f) || 0, lab || 'Облако из .xbin…'); } catch (_) {} }) : null;
     let r = null;
-    try { r = await API.xbinBuildCloud(p, jobId, density, { refine, fast, color, edge }); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
+    try { r = await API.xbinBuildCloud(p, jobId, density, { refine, color, edge }); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     finally { try { if (typeof unsub === 'function') unsub(); } catch (_) {} try { if (stop) stop(); } catch (_) {} }
     if (!r || !r.ok) { toast(r && r.cancelled ? 'Сборка облака отменена' : ((r && r.message) || 'Не удалось собрать облако из .xbin')); return false; }
     const rf = r.refine && r.refine.residualAfterMm > 0 ? ', расхождение поверхностей ' + String(r.refine.residualBeforeMm).replace('.', ',') + ' → ' + String(r.refine.residualAfterMm).replace('.', ',') + ' мм' : '';
