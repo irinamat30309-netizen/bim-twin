@@ -10,8 +10,10 @@ const ROOT = path.join(__dirname, '..');
 
 const MOJIBAKE = /[╨╩╪╫╬╧╤╥╣╢╡╠╟╞╝╜╛║╗╖╕╔╓╒╘╙╚]/;
 
-test('r55: в репозитории нет имён файлов-«кракозябр», памятка про веса читается', () => {
-  const out = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-files'], { cwd: ROOT, encoding: 'utf8' });
+test('r55: в репозитории нет имён файлов-«кракозябр», памятка про веса читается', (t) => {
+  let out = '';
+  try { out = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-files'], { cwd: ROOT, encoding: 'utf8' }); }
+  catch (e) { t.skip('не git-репозиторий (готовый проект/релиз): проверка имён файлов пропущена'); return; }
   const bad = out.split('\n').filter(p => p && MOJIBAKE.test(p));
   assert.deepStrictEqual(bad, [], 'имена-кракозябры: ' + bad.join(', '));
   const dir = path.join(ROOT, 'scan2bim-ai-server', 'models');

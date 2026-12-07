@@ -277,12 +277,12 @@ test('r268: main.js — detect/plan до старой логики, старые
 
   const pick = slice(MAIN, "ipcMain.handle('bim:pickScanFolder'", "ipcMain.handle('bim:autoProcessFolder'", 'pickScanFolder');
   assert.ok(pick.indexOf('autoPickScanFolder(event, sender, root)') < pick.indexOf('scanProjectFolder(root)'), 'свой пайплайн должен решать ДО старого осмотра папки');
-  // регрессия: старые ветки остаются как запасной путь, если pipeline-auto недоступен
-  assert.ok(pick.includes('needsConvert: true'), 'пропал needsConvert (прежняя конвертация potree)');
-  assert.ok(pick.includes('needsBuild: true'), 'пропал needsBuild (прежняя сборка из .xbin)');
-  assert.ok(pick.includes('grantExistingDirectory(sender.id, root, { read: true })'));
-  assert.ok(pick.includes('poses[0].path'));
-  assert.ok(pick.includes('grantPlannedOutput(event, mapLas)'));
+  // r273: сырой скан больше не обрабатывается в новом приложении — папка с сырым .xbin ведёт в r46-движок.
+  assert.ok(pick.includes('needsConvert: true'), 'пропал needsConvert (прежняя конвертация potree — импорт 1:1)');
+  assert.ok(pick.includes('externalEngineResponse'), 'r273: сырой скан должен уходить в отдельное приложение r46');
+  assert.ok(pick.includes('launchExternalScanEngine()'), 'r273: нет запуска приложения r46');
+  assert.ok(pick.includes('grantExistingDirectory(sender.id, root, { read: true })'), 'нет выдачи прав на папку');
+  assert.equal(pick.includes('needsBuild: true'), false, 'r273: needsBuild-обработка из .xbin вырезана из нового приложения');
 
   const cancel = slice(MAIN, "ipcMain.on('bim:cancelAutoScan'", "ipcMain.handle('bim:dynamicClean'", 'cancelAutoScan');
   assert.ok(cancel.includes('job.cancelled = true'));
@@ -311,9 +311,10 @@ test('r268: preload отдаёт окну авто-обработку, прог�
 
 test('r268: окно — подтверждение, прогресс со стадиями/отменой, открытие map.las', () => {
   const folder = slice(APP, 'window.__bimOpenScanFolder = async function', 'window.__bimAutoProcessFolder = async function', '__bimOpenScanFolder');
-  assert.ok(folder.includes('if (r.needsAuto && r.dir) return window.__bimAutoProcessFolder(r)'), 'окно не обрабатывает needsAuto');
-  assert.ok(folder.includes('r.needsConvert && r.dir'), 'пропала обработка needsConvert');
-  assert.ok(folder.includes('r.needsBuild && r.xbinPath'), 'пропала обработка needsBuild');
+  // r273: сырой скан ведёт в r46-движок (тост + запуск приложения r46), новый пайплайн не запускается.
+  assert.ok(folder.includes('return r46ExternalEngine(r)'), 'r273: окно не ведёт сырой скан в r46-движок');
+  assert.ok(folder.includes('r.needsConvert && r.dir'), 'пропала обработка needsConvert (импорт potree 1:1)');
+  assert.ok(folder.includes('r.needsBuild && r.xbinPath'), 'пропала обработка ответа needsBuild');
   assert.ok(folder.includes('qualityLabel'), '1:1-облако открывается без подписи качества');
 
   const auto = slice(APP, 'window.__bimAutoProcessFolder = async function', 'window.__bimConvertPotree = async function', '__bimAutoProcessFolder');

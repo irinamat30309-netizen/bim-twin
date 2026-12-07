@@ -185,7 +185,8 @@ test('r37: форма сборки из .xbin — фильтр краёв, Чи�
   assert.ok(app.includes("ext.opRefineScan({ title: 'Чистовая обработка нового облака', photoOff: !!r.photo"), 'цепочка Чистовой обработки');
   assert.ok(pre.includes('edge: !(opts && opts.edge === false)'));
   assert.ok(main.includes("edge: a.edge !== false };") && main.includes('edge: Number(r.edge) || 0'));
-  assert.ok(ext.includes("value: xb && !o.photoOff ? 'auto' : 'off'") && ext.includes("message: (o.lead ? o.lead + ' ' : '') +"));
+  // r273: обработка сканера (цвет по фото .xbin, уплотнение сырым лидаром) выключена по умолчанию и ведёт в r46-движок.
+  assert.ok(ext.includes("value: 'off', options: photoOpts") && ext.includes("values.photo = 'off'; values.densify = false;") && ext.includes("message: (o.lead ? o.lead + ' ' : '') +"));
   assert.ok(main.includes('function ruCloudMessage(msg, abs)') && main.includes('return ruCloudResult(result, abs);') && main.includes('Файл LAS обрезан'));
   assert.ok(main.includes('cleanupStaleCloudTemp(dir);   // ревизия 37'));
 });

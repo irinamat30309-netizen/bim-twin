@@ -850,6 +850,36 @@ function isTrustedIpcEvent(event) {
   }
 }
 
+// ---- r273: обработка сканера — буквально движок r46 в отдельном приложении ----
+// Пользователь требует БУКВАЛЬНУЮ обработку сканера версии r46. Новый движок (r48+) даёт другой тон, тёплый баланс
+// белого и «кайму», поэтому 1:1 не воспроизводит r46. Обработка сырых сканов (.xbin, папка сканера) в новом приложении
+// ОТКЛЮЧЕНА: команды ведут в приложение bim-twin-r46 (ярлыки «ОБРАБОТКА-СКАНЕРА-r46.bat» / «4-ОБЛАКО-ИЗ-XBIN.bat»).
+// Импорт и просмотр уже готовых облаков (map.las / potree / LAS) не затронуты.
+const R46_ENGINE_DIRNAME = 'bim-twin-r46';
+const R46_ENGINE_MESSAGE = 'Обработка сканера выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»). Там: Импорт → «Облако из .xbin». Новое приложение показывает и импортирует готовые облака.';
+function externalEngineResponse(extra) {
+  return Object.assign({ ok: false, externalEngine: true, externalEngineApp: R46_ENGINE_DIRNAME, message: R46_ENGINE_MESSAGE }, extra || {});
+}
+// Запуск приложения r46 рядом (если папка движка есть). Любая ошибка не роняет окно: просто возвращаем причину.
+let externalEngineChild = null, externalEngineSpawnAt = 0;
+function launchExternalScanEngine() {
+  try {
+    if (process.env.BIM_TWIN_EXTERNAL_ENGINE === '0') return { launched: false, reason: 'disabled' };
+    const dir = path.join(__dirname, '..', R46_ENGINE_DIRNAME);
+    const exe = path.join(dir, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
+    if (!fs.existsSync(exe) || !fs.existsSync(path.join(dir, 'main.js'))) return { launched: false, reason: 'not_found', path: dir };
+    try { if (externalEngineChild && externalEngineChild.exitCode == null && !externalEngineChild.killed) return { launched: false, reason: 'already_running', path: dir }; } catch (_) {}
+    if (Date.now() - externalEngineSpawnAt < 10000) return { launched: false, reason: 'throttled', path: dir };
+    externalEngineSpawnAt = Date.now();
+    const cp = require('child_process');
+    const env = Object.assign({}, process.env); delete env.ELECTRON_RUN_AS_NODE;
+    const child = cp.spawn(exe, ['.', '--no-sandbox', '--external-scan-engine'], { cwd: dir, detached: true, stdio: 'ignore', env });
+    child.unref();
+    externalEngineChild = child;
+    return { launched: true, path: dir };
+  } catch (e) { return { launched: false, reason: 'spawn_failed', message: String((e && e.message) || e) }; }
+}
+
 // ---- r268: авто-обработка папки сканера своим пайплайном (pipeline-auto, БЕЗ Lixel) ----
 // Чистые функции преобразования выхода PA.detect/PA.plan в ответ IPC «Открыть папку сканера» и в шкалу прогресса.
 // Держим их на верхнем уровне (без замыканий), чтобы unit-тест test/r268-auto-folder.test.js проверял
@@ -1459,6 +1489,11 @@ function registerIpc() {
     try {
       a = a || {};
       const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
+      // r273: сборку облака из сырого .xbin выполняет только буквальный движок r46 (отдельное приложение).
+      // Новый пайплайн (recolor/densify/sharpen и т.п.) не запускается — иначе тон/цвет/кайма отличаются от r46.
+      // Отвечаем одинаково даже без выданного доступа: это не «нет прав», а «обработка в другом приложении».
+      return externalEngineResponse({ launch: launchExternalScanEngine(), xbinPath: a && a.path ? String(a.path) : null });
+      /* r273: прежний путь новой обработки оставлен ниже только как справка и не исполняется. */
       const abs = resolveAuthorizedFile(event, String(a.path || ''), new Set(['.xbin']));
       if (!abs) return { ok: false, error: 'path_not_authorized', message: 'Нет доступа к файлу .xbin — выберите его через «Открыть».' };
       const jobId = typeof a.jobId === 'string' && /^[a-zA-Z0-9:_-]{1,128}$/.test(a.jobId) ? a.jobId : crypto.randomBytes(12).toString('hex');
@@ -1530,6 +1565,11 @@ function registerIpc() {
       if (partFile) { try { fs.rmSync(partFile, { force: true }); } catch (_) {} }
       return { ok: false, error: 'xbin_lidar_failed', message: String((e && e.message) || e) };
     }
+  });
+  // r273: явный запуск приложения r46 (в нём — буквальная обработка сканера r46; ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat»).
+  ipcMain.handle('bim:openExternalEngine', (event) => {
+    const sender = ipcSender(event); if (!sender) return { ok: false, error: 'invalid_sender' };
+    return Object.assign({ ok: true }, launchExternalScanEngine());
   });
   ipcMain.on('bim:cancelXbinCloud', (event, payload) => {
     const jobId = typeof payload === 'string' ? payload : payload && payload.jobId;
@@ -1851,6 +1891,9 @@ function registerIpc() {
       return resp;
     }
     if (kind === 'auto') {
+      // r273: авто-обработка сырого скана (build_then_improve/colorize_existing/improve_existing) отключена:
+      // обработка сканера — только в приложении r46 (буквальная обработка r46). Окно получает понятный ответ.
+      return externalEngineResponse({ launch: launchExternalScanEngine(), dir: root });
       const xbinPath = det.raw && det.raw.xbin ? det.raw.xbin.path : null;
       const posesPath = det.raw && det.raw.posesBest ? det.raw.posesBest.path : null;
       try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
@@ -1906,14 +1949,10 @@ function registerIpc() {
         }).filter(x => x.size > 0).sort((x, y) => y.size - x.size);
       } catch (_) { xbins = []; }
       if (xbins.length && poses.length) {
-        const xbinPath = xbins[0].path, mapLas = path.join(root, 'map.las');
+        // r273: в папке только сырые данные сканера — их обрабатывает r46-движок (буквальная обработка r46), а не новый пайплайн.
         try { fileGrants.grantExistingDirectory(sender.id, root, { read: true }); } catch (_) {}
-        try { fileGrants.grantExistingFile(sender.id, xbinPath, { read: true }); } catch (_) { return { ok: false, error: 'grant_failed' }; }
-        try { fileGrants.grantExistingFile(sender.id, poses[0].path, { read: true }); const k = path.resolve(mapLas); scanFolderPoses.set(process.platform === 'win32' ? k.toLowerCase() : k, poses[0].path); } catch (_) {}
-        const planned = grantPlannedOutput(event, mapLas);
-        return { ok: true, needsBuild: true, dir: root, xbinPath, xbinName: path.basename(xbinPath), xbinSize: xbins[0].size,
-          posesName: path.basename(poses[0].path), posesPath: poses[0].path, mapLasPath: planned || mapLas, mapLasWritable: !!planned,
-          name: path.basename(xbinPath), trajectoryName: path.basename(poses[0].path) };
+        return externalEngineResponse({ launch: launchExternalScanEngine(), dir: root, xbinPath: xbins[0].path, xbinName: path.basename(xbins[0].path),
+          posesPath: poses[0].path, posesName: path.basename(poses[0].path) });
       }
       return { ok: false, error: 'no_cloud', message: xbins.length
         ? 'В папке только сырые данные сканера (.xbin), но не найдена траектория project_data/poses.csv — без неё облако из лидара не собрать. Положите траекторию рядом или map.las со сканера.'
@@ -1976,6 +2015,10 @@ function registerIpc() {
     });
   }
   ipcMain.handle('bim:autoProcessFolder', async (event, a) => {
+    // r273: авто-обработка папки сканера (r268, pipeline-auto) больше не выполняется в новом приложении:
+    // сырой скан обрабатывает только r46-движок. Готовые облака открываются через «Открыть папку сканера».
+    { const sender0 = ipcSender(event); if (!sender0) return { ok: false, error: 'invalid_sender' }; }
+    return externalEngineResponse({ launch: launchExternalScanEngine(), dir: a && a.dir ? String(a.dir) : null });
     let workDir = null;
     const sender = ipcSender(event);
     if (!sender) return { ok: false, error: 'invalid_sender' };
@@ -2270,6 +2313,11 @@ function registerIpc() {
     };
     try {
       a = a || {};
+      // r273: цвет по фото камер из сырого .xbin — это обработка сканера, её делает только движок r46.
+      if (a.photo === true || (typeof a.xbinPath === 'string' && !!a.xbinPath)) {
+        const sender0 = ipcSender(event); if (!sender0) return { ok: false, error: 'invalid_sender' };
+        return externalEngineResponse({ launch: launchExternalScanEngine(), file: a.path ? String(a.path) : null });
+      }
       const abs = resolveAuthorizedFile(event, String(a.path || ''), new Set(['.las']));
       if (!abs) return { ok: false, error: 'path_not_authorized', message: 'Нужен исходный файл LAS облака.' };
       const sender = event && event.sender;

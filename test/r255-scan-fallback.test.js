@@ -26,11 +26,13 @@ function slice(text, from, to, label) {
 
 test('r255: папка сканера без облака — needsBuild, права на чтение и на map.las', () => {
   const pick = slice(MAIN, "ipcMain.handle('bim:pickScanFolder'", "ipcMain.handle('bim:dynamicClean'", 'pickScanFolder');
-  assert.ok(pick.includes('needsBuild: true'), 'папка сканера без облака и без potree не просит окно собрать облако');
+  // r273: папка с сырым .xbin больше не отдаётся новому пайплайну — она ведёт в отдельное приложение r46.
+  assert.ok(pick.includes('externalEngineResponse'), 'r273: сырая папка не перенаправляется в r46-движок');
+  assert.ok(pick.includes('launchExternalScanEngine()'), 'r273: нет запуска приложения r46');
   assert.ok(pick.includes('grantExistingDirectory(sender.id, root, { read: true })'), 'папка сканера не открывается окну на чтение');
-  assert.ok(pick.includes('grantPlannedOutput(event, mapLas)'), 'нет права записи на map.las в папке скана');
-  assert.ok(pick.includes('xbinPath'), 'окну не передаётся .xbin для сборки облака');
-  assert.ok(pick.includes('poses[0].path'), 'траектория poses.csv не выдаётся окну');
+  assert.ok(pick.includes('xbinPath'), 'окну не передаётся .xbin для r46');
+  assert.ok(pick.includes('poses[0].path'), 'траектория poses.csv не передаётся окну');
+  assert.equal(pick.includes('needsBuild: true'), false, 'r273: needsBuild-сборка из .xbin вырезана');
   // r254-ветка конвертации map_potree остаётся приоритетной и не сломана
   assert.ok(pick.includes('needsConvert: true'), 'пропала авто-конвертация родного облака Lixel (potree)');
 
@@ -81,13 +83,14 @@ test('r255: авто-покраска идёт с прогрессом и отм
 
 test('r255: открытие папки сканера обрабатывает needsBuild — сборка, покраска, map.las', () => {
   const folder = slice(APP, 'window.__bimOpenScanFolder = async function', 'window.__bimOpenXbin = async function', '__bimOpenScanFolder');
-  assert.ok(folder.includes('r.needsBuild && r.xbinPath'), 'окно не обрабатывает needsBuild от «папки сканера»');
-  assert.ok(folder.includes('window.__bimOpenXbin(r.xbinPath, { mapLas: true })'), 'сборка из .xbin не запускается с флагом mapLas');
+  // r273: needsBuild от сырой папки ведёт в r46-движок (тост + запуск), сборка в новом приложении не стартует.
+  assert.ok(folder.includes('r.needsBuild && r.xbinPath') && folder.includes('r46ExternalEngine(r)'), 'r273: needsBuild не ведёт в r46-движок');
+  assert.equal(folder.includes('window.__bimOpenXbin(r.xbinPath, { mapLas: true })'), false, 'r273: авто-сборка из .xbin в новом приложении вырезана');
   assert.ok(folder.includes('r.needsConvert && r.dir'), 'пропала обработка конвертации родного облака Lixel (potree)');
   const open = slice(APP, 'window.__bimOpenXbin = async function', 'window.__bimXbinCloud = async function', '__bimOpenXbin');
   assert.ok(open.includes('const mapLas = !!(optsIn && optsIn.mapLas) || (!r.cloud && !hasPotree);'), 'флаг mapLas не выводится из «нет облака и нет potree»');
   assert.ok(open.includes('const hasPotree = !!(r.potree && r.potree.root);'), 'нет различения map_potree');
-  assert.equal((open.match(/\{ silent: true, mapLas \}/g) || []).length, 2, 'флаг mapLas не передаётся в обе ветки авто-сборки');
+  assert.equal((open.match(/\{ silent: true, mapLas \}/g) || []).length, 0, 'r273: авто-сборка из .xbin в новом приложении вырезана');
 });
 
 test('r255: право записи в папку скана — только на конкретный map.las', () => {

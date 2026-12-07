@@ -34,5 +34,7 @@ test('r246: готовое облако из папки .xbin открывает
 test('r246: если готового облака нет — сборка из лидара без диалогов (silent, фотоцвет)', () => {
   assert.ok(APP.includes('window.__bimXbinCloud = async function (p, info, lead, opts)'), 'нет режима silent-сборки');
   assert.ok(APP.includes("if (opts && opts.silent) { density = 'normal'; refine = false; fast = true; }"), 'silent-сборка не задаёт быстрые параметры');
-  assert.ok(APP.includes('собираю облако из данных .xbin (фотоцвет)'), 'нет авто-сборки, когда готового облака нет');
+  // r273: сборка из сырого .xbin больше не выполняется новым приложением — она вынесена в r46-движок.
+  assert.ok(APP.includes('return r46ExternalEngine(r)'), 'r273: сырой скан не ведёт в r46-движок');
+  assert.ok(APP.includes('R46_ENGINE_MSG'), 'нет сообщения о переносе обработки сканера в r46');
 });

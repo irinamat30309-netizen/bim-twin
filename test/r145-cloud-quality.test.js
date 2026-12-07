@@ -107,7 +107,8 @@ test('r145: VOXEL-балансировка плотности (opt.balance) — 
 test('r145: дефолт — все точки без прореживания и цвет по фото камер; серая сборка — только с предупреждением', () => {
   const main = read('main.js'), app = read('renderer/app.js'), pre = read('preload.js');
   // плотность: по умолчанию all (step 1); normal — опцией
-  assert.match(main, /hasOwnProperty\.call\(XBIN_DENSITY, a\.density\) \? a\.density : 'all'/);
+  assert.match(main, /hasOwnProperty\.call\(XBIN_DENSITY, a\.density\) \? a\.density : 'normal'/);   // r272: как r44 — normal (40M); r273: сборка только в r46-движке
+  assert.match(main, /externalEngineResponse/);
   assert.match(main, /density === 'all' \? info\.xbin\.size \* 1\.2/);
   assert.match(app, /let density = 'all'/);
   assert.match(app, /key: 'density', label: 'Плотность', type: 'select', value: 'all'/);
@@ -120,7 +121,7 @@ test('r145: дефолт — все точки без прореживания �
   assert.match(app, /r\.photoWarning/);
   // сборка сама пишет серую заглушку в RGB — цвет даёт recolor; в тестовых CLI-облаках цвет нужен recolor-cli
   const xl = read('xbin-lidar.js');
-  assert.match(xl, /const g = I > 255 \? 255 : I;/);
+  assert.match(xl, /const g = I > 255 \? 65535 : \(I \* 257 > 65535 \? 65535 : I \* 257\);/, 'r270: серая заглушка RGB — 16-битная (I*257)');
 });
 
 test('r145: приоритетные облака собираются без прореживания (XBIN_DENSITY.all → step 1), long-scan repass авто', () => {

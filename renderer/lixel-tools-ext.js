@@ -460,12 +460,13 @@
     return window.__bimOpenScanFolder();
   }
 
-  // Ревизия 24: «Облако из .xbin» — облако из сырого лидара сканера Lixel (реализация — window.__bimXbinCloud в app.js)
+  // r273: «Облако из .xbin» — буквальная обработка r46 выполняется в отдельном приложении bim-twin-r46
+  // (ярлыки «ОБРАБОТКА-СКАНЕРА-r46.bat» / «4-ОБЛАКО-ИЗ-XBIN.bat»). Новый движок сырой скан не обрабатывает.
   async function opXbinCloud() {
     var t = T(), api = t && t.api ? t.api() : null;
-    if (!api || !api.pickXbin || typeof window.__bimXbinCloud !== 'function') { toast('Облако из .xbin собирается в десктоп-версии'); return; }
-    var px = await api.pickXbin(); if (!px || !px.ok || !px.path) { if (!(px && px.cancelled)) toast('Файл сканера не выбран'); return; }
-    return window.__bimXbinCloud(px.path);
+    try { toast((window.__R46_ENGINE_MSG) || 'Обработка сканера выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»). Там: Импорт → «Облако из .xbin».'); } catch (e) {}
+    try { if (api && typeof api.openExternalEngine === 'function') api.openExternalEngine(); } catch (e) {}
+    return false;
   }
 
   // Ревизия 36: «Цвет по фото камер» — открытое облако LAS (серое облако из лидара .xbin) раскрашивается по кадрам камер сканера
@@ -511,9 +512,9 @@
         { key: 'target', main: true, label: 'Результат', type: 'select', value: 'replace', options: [{ value: 'replace', label: 'Заменить открытый файл ' + fname }, { value: 'new', label: 'Сохранить в новый файл…' }] },
         { key: 'backup', label: 'Оставить копию исходного файла (<имя>-original.las)', type: 'checkbox', value: true, showIf: function (v) { return v.target === 'replace'; },
           hint: 'Без копии исходный скан будет удалён без возможности вернуть.' },
-        { key: 'photo', main: !!xb, label: 'Цвет по фото', type: 'select', value: xb && !o.photoOff ? 'auto' : 'off', options: photoOpts,
+        { key: 'photo', main: !!xb, label: 'Цвет по фото', type: 'select', value: 'off', options: photoOpts,
           hint: 'Каждая точка заново получает цвет из 12-Мп кадров двух камер сканера (файл .xbin в папке проекта Lixel): по ближайшим и самым резким кадрам, с учётом заслонений; оператор и прохожие в кадре отбрасываются. Нужны время точек и траектория poses.csv, на диске — ещё около 1,7 размера файла. Занимает примерно минуту на минуту съёмки.' },
-        { key: 'densify', main: densifyReady, label: 'Заполнить просветы точками сырого лидара' + (xbName ? ' (' + xbName + ')' : ''), type: 'checkbox', value: densifyReady,
+        { key: 'densify', main: densifyReady, label: 'Заполнить просветы точками сырого лидара' + (xbName ? ' (' + xbName + ')' : ''), type: 'checkbox', value: false,
           showIf: function (v) { return densifyReady && v.traj !== 'off' && v.traj !== 'none'; }, hint: densifyNote },
         { key: 'align', label: 'Свести проходы (исправить дрейф)', type: 'checkbox', value: true,
           hint: 'Повторные проходы realtime-карты сдвинуты на 2–4 см: рамы двоятся, у окон и арматуры «ореол». Поправка ищется по времени точек (как при пересчёте в Lixel Studio); с траекторией точнее.' },
@@ -544,6 +545,14 @@
           hint: 'Кривая «как в Lixel» осветляет облако примерно в 1,4 раза к цвету карты сканера (на реальной съёмке яркость 80 → 115): так выглядит экспорт Lixel Studio. «Как снято» оставляет цвет карты без осветления — темнее, но без риска пересветить светлые панели. Баланс белого и выравнивание проходов работают в обоих случаях.' }
       ] }) : Promise.resolve(null));
     if (!values) return;
+    // r273: цвет по фото из .xbin и уплотнение по сырому лидару — это обработка сканера; она выполняется только
+    // в BIM Twin r46 (буквальная обработка r46). В новом приложении опции по умолчанию выключены, явный выбор ведёт в r46.
+    if ((values.photo && values.photo !== 'off') || values.densify === true) {
+      try { toast('Цвет по фото камер и уплотнение по сырому лидару — обработка сканера: она выполняется в BIM Twin r46 — ярлык «ОБРАБОТКА-СКАНЕРА-r46.bat» (или «4-ОБЛАКО-ИЗ-XBIN.bat»).'); } catch (e) {}
+      try { if (api && typeof api.openExternalEngine === 'function') api.openExternalEngine(); } catch (e) {}
+      return;
+    }
+    values.photo = 'off'; values.densify = false;
     var inPlace = values.target !== 'new', keepBackup = !inPlace || values.backup !== false;
     if (inPlace && !keepBackup && window.__lxKit && window.__lxKit.ask) {
       var sure = false; try { sure = await window.__lxKit.ask({ title: 'Заменить файл без копии?', message: 'Исходный файл ' + fname + ' будет заменён обработанным, копия не сохранится. Продолжить?', okLabel: 'Заменить', cancelLabel: 'Отмена' }); } catch (e) { sure = false; }

@@ -105,7 +105,7 @@ test('r24: облако из лидара .xbin совпадает со сцен
   for (const p of L.pts) {
     const q = byT.get(Math.round(p.t * 1e6)); assert.ok(q, 'время точки ' + p.t);
     worst = Math.max(worst, Math.hypot(p.x - q.w[0], p.y - q.w[1], p.z - q.w[2]));
-    assert.strictEqual(p.r, q.r); assert.strictEqual(p.i, q.i * 257); assert.strictEqual(p.g, q.i);   // ревизия 145: RGB — 8-бит, как у Lixel
+    assert.strictEqual(p.r, q.r); assert.strictEqual(p.i, q.i * 257); assert.strictEqual(p.g, q.i * 257);   // r270: серая заглушка RGB — 16-битная (I*257); старая 8-битная давала «сажу»
   }
   assert.ok(worst < 0.01, 'ошибка положения ' + worst);
   { const RC = require('../recolor-core'); const fd = fs.openSync(out, 'r'); try { const H = RC.readHeader(fd); assert.match(H.soft, /^BIM Twin xbin-lidar/); assert.strictEqual(H.rgb !== undefined && H.tOff !== undefined, true); } finally { fs.closeSync(fd); } }   // мм-округление + линейная поза за пакет
@@ -133,7 +133,10 @@ test('r24: прорежение, окно времени, другие номе�
 
 test('r24: связка — проверка доступа и поток в main, мост preload, диалог и команда в окне, проект без облака, сборка', () => {
   const main = read('main.js'), pre = read('preload.js'), app = read('renderer/app.js'), ext = read('renderer/lixel-tools-ext.js'), cmd = read('renderer/ui/commands.js');
-  assert.match(main, /ipcMain\.handle\('bim:xbinBuildCloud'[\s\S]{0,400}resolveAuthorizedFile\(event, String\(a\.path \|\| ''\), new Set\(\['\.xbin'\]\)\)/);
+  // r273: сборку облака из сырого .xbin выполняет отдельное приложение r46 — обработчик сразу отвечает externalEngine.
+  assert.match(main, /ipcMain\.handle\('bim:xbinBuildCloud'[\s\S]{0,900}externalEngineResponse/);
+  assert.match(main, /function launchExternalScanEngine\(/);
+  assert.match(main, /resolveAuthorizedFile\(event, String\(a\.path \|\| ''\), new Set\(\['\.xbin'\]\)\)/);
   assert.match(main, /unpackedWorker\('xbin-lidar-worker\.js'\)/); assert.match(main, /ipcMain\.on\('bim:cancelXbinCloud'/);
   assert.match(main, /fs\.rmSync\(partFile, \{ force: true \}\)/); assert.match(main, /grantExistingFile\(sender\.id, target, \{ read: true \}\)/);
   assert.match(pre, /xbinBuildCloud: \(p, jobId, density(, opts)?\) => inv\('bim:xbinBuildCloud'/); assert.match(pre, /cancelXbinCloud:/); assert.match(pre, /'bim:xbinCloudProgress'/);
