@@ -598,7 +598,8 @@ function build(xbinPath, posesText, outLas, opt, onProgress) {
         // ревизия 145: серая заглушка RGB пишется 8-битной (0..255), как у Lixel map.las: recolor-core определяет
         // масштаб цвета по colorMax <= 255 и пишет цвет 8-битным в те же поля; смешанные 8/16-битные каналы ломали
         // определение цвета во внешних инструментах и делали цветное облако «тёмным» при чтении с colDiv=65535.
-        const g = I > 255 ? 255 : I; out.writeUInt16LE(g, fill + 28); out.writeUInt16LE(g, fill + 30); out.writeUInt16LE(g, fill + 32);
+        // r270: серая заглушка RGB — 16-битная (I 0..255 -> 0..65535), как в LAS-полях: 8-бит в 16-битных полях приложение показывало почти чёрным.
+        const g = I > 255 ? 65535 : (I * 257 > 65535 ? 65535 : I * 257); out.writeUInt16LE(g, fill + 28); out.writeUInt16LE(g, fill + 30); out.writeUInt16LE(g, fill + 32);
         fill += 34; cnt++;
       }, (bytes) => { done += bytes; if (done - lastProg > (64 << 20)) { lastProg = done; const fr = done / total; prog(pw + (1 - pw) * fr, etaLabel(twWrite, fr, 'Облако из .xbin: точки лидара ' + Math.round(fr * 100) + '%')); } });
       flush();

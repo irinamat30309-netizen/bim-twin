@@ -1104,7 +1104,7 @@
           { key: 'refine', label: 'Уточнить траекторию по облаку (точнее, дольше)', type: 'checkbox', value: true },
           // ревизия 37: чистое облако, как в Lixel Studio — фильтр краёв при сборке и Чистовая обработка сразу после неё
           { key: 'edge', label: 'Убрать «бахрому» у краёв и пыль в воздухе', type: 'checkbox', value: true, hint: 'Смешанные отражения на краях предметов (хвосты точек за рамами, столбами, людьми) и одиночные скачки дальности (пыль, капли, блики) отбрасываются по соседним точкам того же луча лидара. Ровные поверхности, в том числе пол и фасад под острым углом, не страдают.' },
-          { key: 'finish', label: 'Сразу Чистовая обработка (шум, движущиеся объекты, тонкие стены)', type: 'checkbox', value: true, hint: 'После сборки откроется Чистовая обработка с настройками, как у экспорта Lixel Studio: шум «Сильно», прохожие и машины, тонкие стены и пол, ровный цвет. Её можно запустить и позже: вкладка «Облако» → «Чистовая обработка».' }]
+          { key: 'finish', label: 'Сразу Чистовая обработка (шум, движущиеся объекты, тонкие стены)', type: 'checkbox', value: true, hint: 'Сразу после сборки автоматически выполнится Чистовая обработка r46 с настройками, как у экспорта Lixel Studio: шум «Сильно», прохожие и машины, тонкие стены и пол, ровный цвет, сведение проходов. На экране появится только финальное (чистовое) облако — промежуточное собранное не открывается. Её можно запустить и позже: вкладка «Облако» → «Чистовая обработка».' }]
           .concat(x.photoReady ? [{ key: 'color', label: 'Цвет точек', type: 'select', value: 'photo', options: [
             { value: 'photo', label: 'Настоящий, по фото камер (дольше)' },
             { value: 'gray', label: 'Серый, яркость лидара (быстро)' }] }] : []) });
@@ -1121,38 +1121,68 @@
     const rf = r.refine && r.refine.residualAfterMm > 0 ? ', расхождение поверхностей ' + String(r.refine.residualBeforeMm).replace('.', ',') + ' → ' + String(r.refine.residualAfterMm).replace('.', ',') + ' мм' : '';
     const pc = r.photo && r.photo.points ? ', цвет по фото: ' + Math.round(100 * (r.photo.colored || 0) / r.photo.points) + ' % точек' : '';
     const eg = r.edge > 0 ? ', убрано «бахромы» и пыли ' + fmtMln(r.edge) + ' млн' : '';
-    toast('Облако из лидара: ' + fmtMln(r.points || 0) + ' млн точек' + rf + pc + eg + ', файл ' + r.name);
+    toast('Облако из лидара: ' + fmtMln(r.points || 0) + ' млн точек' + rf + pc + eg + (finish ? ' — дальше чистовая обработка r46' : ', файл ' + r.name));
     // Ревизия 72: если папка проекта не выбрана, результат лёг рядом с .xbin — подсказываем, как это изменить
     if (r.inProjectFolder === false) setTimeout(() => toast('Облако сохранено рядом с .xbin. Чтобы результаты складывались в папку проекта, выберите её: Ctrl+K → «Папка проекта»'), 2600);
     if (r.photoWarning && !(opts && opts.mapLas)) setTimeout(() => toast('Цвет по фото не получен: ' + r.photoWarning + '. Раскрасить: «Цвет по фото камер» на ленте или кнопка в свойствах облака'), 2500);
-    // r255: папка скана без map.las и без map_potree — собранное облако (и фото-цвет к нему) остаётся рядом
-    // с .xbin как map.las: следующее открытие папки/.xbin поднимает готовое облако без пересборки и перекраски.
-    // Запись разрешена только когда папка была открыта через диалог (main выдал право на этот map.las);
-    // при любой неудаче открываем собранное облако, как раньше.
-    let openPath = r.path;
-    if (opts && opts.mapLas) {
-      let ready = r.path;
-      const colored = r.color === 'photo' || !!r.photo;   // сборка уже покрасила по фото — второй долгий проход не нужен
-      if (!colored && x.photoReady) {
-        toast('Облако собрано без цвета — крашу по фото кадров сканера…');
-        const cp = await __bimAutoPhotoColor(r.path, p);
-        if (cp) ready = cp;
-      }
-      if (typeof API.saveMapLas === 'function') {
-        let sv = null; try { sv = await API.saveMapLas(ready, { xbinPath: p }); } catch (e) { sv = { ok: false, message: String((e && e.message) || e) }; }
-        if (sv && sv.ok && sv.path) { openPath = sv.path; toast('Готовое облако сохранено рядом с .xbin: map.las'); }
-        else toast('map.las рядом с .xbin не сохранён' + ((sv && (sv.message || sv.error)) ? ' (' + (sv.message || sv.error) + ')' : '') + ' — открываю собранное облако');
+    // r275: пользователю показывается ТОЛЬКО финальное (чистовое) облако. Промежуточное собранное облако
+    // не открывается и не мелькает: сразу после сборки+цвета запускается Чистовая обработка r46 по файлу
+    // (opRefineScan с o.path и авто-дефолтами r46), а на экран попадает один файл — результат чистовой.
+    // Сборка и цвет второй раз не запускаются, новых стадий нет — только refine уже собранного LAS.
+    const ext = window.__lxToolsExt && window.__lxToolsExt.ops;
+    const canFinish = finish && !!(ext && typeof ext.opRefineScan === 'function') && !!(API && typeof API.refineScan === 'function');
+    let fin = null, cleanDone = false, openPath = r.path;
+    if (finish && !canFinish) setTimeout(() => toast('Чистовая обработка недоступна — открываю собранное облако'), 40);
+    if (canFinish) {
+      toast('Облако собрано — сразу запускаю чистовую обработку r46 (шум, проходы, тонкие стены, ровный цвет)…');
+      try {
+        fin = await ext.opRefineScan({ path: r.path, auto: true, photoOff: !!r.photo, title: 'Чистовая обработка нового облака', lead: 'Облако собрано (' + fmtMln(r.points || 0) + ' млн точек).' });
+      } catch (e) { fin = { ok: false, message: String((e && e.message) || e) }; }
+      if (fin && fin.ok && fin.path) { cleanDone = true; openPath = fin.path; }
+      else {   // fallback: refine недоступен/отменён/ошибка — открываем собранное облако и сообщаем
+        const why = fin && fin.cancelled ? 'отменена' : ((fin && (fin.message || fin.error)) || 'не выполнена');
+        setTimeout(() => toast('Чистовая обработка не выполнена (' + why + ') — открываю собранное облако'), 40);
       }
     }
+    // r255/r275: папка скана без map.las и без map_potree — готовое облако кладём рядом с .xbin как map.las,
+    // но ТОЛЬКО из финального файла: после успешной чистовой это идеальное облако; промежуточное как map.las
+    // не сохраняем (при сбое/отмене чистовой следующее открытие честно повторит обработку).
+    if (opts && opts.mapLas) {
+      if (cleanDone) {
+        if (typeof API.saveMapLas === 'function') {
+          let sv = null; try { sv = await API.saveMapLas(openPath, { xbinPath: p }); } catch (e) { sv = { ok: false, message: String((e && e.message) || e) }; }
+          if (sv && sv.ok && sv.path) { openPath = sv.path; toast('Готовое облако сохранено рядом с .xbin: map.las'); }
+          else toast('map.las рядом с .xbin не сохранён' + ((sv && (sv.message || sv.error)) ? ' (' + (sv.message || sv.error) + ')' : '') + ' — открываю чистовое облако');
+        }
+      } else if (!finish) {
+        // Чистовая обработка выключена пользователем — собранное облако и есть его результат: красим, если нужно, и сохраняем map.las.
+        let ready = r.path;
+        const colored = r.color === 'photo' || !!r.photo;   // сборка уже покрасила по фото — второй долгий проход не нужен
+        if (!colored && x.photoReady) {
+          toast('Облако собрано без цвета — крашу по фото кадров сканера…');
+          const cp = await __bimAutoPhotoColor(r.path, p);
+          if (cp) ready = cp;
+        }
+        if (typeof API.saveMapLas === 'function') {
+          let sv = null; try { sv = await API.saveMapLas(ready, { xbinPath: p }); } catch (e) { sv = { ok: false, message: String((e && e.message) || e) }; }
+          if (sv && sv.ok && sv.path) { openPath = sv.path; toast('Готовое облако сохранено рядом с .xbin: map.las'); }
+          else toast('map.las рядом с .xbin не сохранён' + ((sv && (sv.message || sv.error)) ? ' (' + (sv.message || sv.error) + ')' : '') + ' — открываю собранное облако');
+        }
+      } else {
+        setTimeout(() => toast('map.las не сохранён: он пишется только из чистового облака'), 2200);
+      }
+    }
+    // открываем ровно один файл — финальный после чистовой (или собранное облако, если чистовая не выполнена)
     let opened = await window.__bimOpenCloudPath(openPath, { fresh: true });
-    if (opened !== true && openPath !== r.path) {   // r255: map.las не открылся — показываем собранное облако
-      toast('Не удалось открыть map.las — открываю собранное облако');
+    if (opened !== true && openPath !== r.path) {
+      toast('Не удалось открыть финальное облако — открываю собранное');
       opened = await window.__bimOpenCloudPath(r.path, { fresh: true });
     }
-    // ревизия 37: сразу Чистовая обработка открытого облака (форма с настройками; цвет по фото уже есть — не повторяется)
-    const ext = window.__lxToolsExt && window.__lxToolsExt.ops;
-    if (finish && opened === true && ext && typeof ext.opRefineScan === 'function') {
-      try { await ext.opRefineScan({ title: 'Чистовая обработка нового облака', photoOff: !!r.photo, lead: 'Облако собрано (' + fmtMln(r.points || 0) + ' млн точек). Чистовая обработка доведёт его до вида экспорта Lixel Studio.' }); } catch (e) { toast('Чистовая обработка: ' + String((e && e.message) || e)); }
+    if (opened === true) {
+      if (cleanDone) {
+        const st = (fin && fin.stats) || {};
+        toast('Готово: открыто чистовое облако r46' + (st.ms ? ' за ' + Math.max(1, Math.round(st.ms / 1000)) + ' с' : '') + '. Промежуточное собранное облако не показывалось.');
+      } else if (finish) toast('Открыто собранное облако: чистовая обработка не выполнена');
     }
     return opened;
   };

@@ -482,12 +482,30 @@
    */
   async function opRefineScan(o) {
     o = o || {};
+    var auto = !!o.auto;   // r275: автозапуск без формы — сразу Чистовая обработка r46 (поток «Облако из .xbin»)
     var t = T(), api = t && t.api ? t.api() : null, V = window.__viewer;
-    if (!api || !api.refineScan) { toast('Чистовая обработка доступна в десктоп-версии'); return; }
-    if (busy) { toast('Идёт обработка — дождитесь завершения'); return; }
-    var file = cloudFilePath();
-    if (!file || !/\.las$/i.test(file)) { toast('Нужен исходный файл LAS: откройте облако из LAS'); return; }
+    if (!api || !api.refineScan) { toast('Чистовая обработка доступна в десктоп-версии'); return auto ? { ok: false, message: 'Чистовая обработка недоступна' } : undefined; }
+    if (busy) { toast('Идёт обработка — дождитесь завершения'); return auto ? { ok: false, message: 'Идёт другая обработка' } : undefined; }
+    // r275: o.path — обрабатываем указанный LAS, даже если он ещё не открыт в окне: «Облако из .xbin»
+    // запускает чистовую ДО открытия облака, чтобы на экран попадало только финальное (чистовое) облако.
+    var file = (o.path && /\.las$/i.test(String(o.path))) ? String(o.path) : cloudFilePath();
+    if (!file || !/\.las$/i.test(file)) { toast('Нужен исходный файл LAS: откройте облако из LAS'); return auto ? { ok: false, message: 'Нет исходного LAS' } : undefined; }
     var found = null; try { var fr = await api.findTrajectory({ path: file }); found = fr && fr.ok ? fr.path : null; } catch (e) {}
+    var values = null;
+    if (auto) {
+      // r275: дефолты Чистовой обработки ровно как у второй обработки r46 (её форма): шум «Сильно», тонкие
+      // поверхности, пёстрые точки, сведение проходов, ровный цвет, движущиеся объекты. Цвет по фото НЕ повторяется:
+      // собранное облако уже покрашено кадрами камер. Копия исходника не нужна — это промежуточное облако.
+      values = {
+        target: 'replace', backup: false, photo: 'off',
+        align: o.align !== false,
+        traj: o.dynamic === false ? 'off' : (found ? 'auto' : 'none'),
+        level: 'normal',
+        noise: o.noise !== false, noiseLevel: o.noiseLevel || 'strong',
+        thin: o.thin !== false, color: o.color !== false, colorBalance: o.colorBalance !== false
+      };
+      if (o.params && typeof o.params === 'object') values = Object.assign(values, o.params);
+    } else {
     var trajOpts = (found ? [{ value: 'auto', label: 'Да, по времени точек и траектории ' + trajLabel(found) }] : [])
       .concat([{ value: 'none', label: 'Да, по времени точек (без траектории)' }, { value: 'pick', label: 'Да, выбрать файл poses.csv…' }, { value: 'off', label: 'Нет' }]);
     var edited = !!(V && typeof V.canUndo === 'function' && V.canUndo());
@@ -499,7 +517,7 @@
     // объекты, сведение проходов и ровный цвет. Новых стадий (уплотнение по сырому лидару, сосульки, стекло, тон) нет.
     var photoOpts = (xb ? [{ value: 'auto', label: 'Да, по кадрам камер ' + xbName + (xb.size ? ' (' + (xb.size / 1073741824).toFixed(1) + ' ГБ)' : '') }] : [])
       .concat(api.pickXbin ? [{ value: 'pick', label: 'Да, выбрать файл сканера .xbin…' }] : []).concat([{ value: 'off', label: 'Нет — оставить цвет облака' }]);
-    var values = await ((window.__lxKit && window.__lxKit.form) ? window.__lxKit.form({
+    values = await ((window.__lxKit && window.__lxKit.form) ? window.__lxKit.form({
       title: o.title || 'Чистовая обработка', okLabel: 'Начать',
       message: (o.lead ? o.lead + ' ' : '') + 'Всё автоматически: проходы, прохожие, шум, тонкие стены, ровный цвет.',
       hint: edited ? 'Несохранённые правки в окне в результат не попадут.' : undefined,
@@ -522,9 +540,11 @@
         { key: 'colorBalance', label: 'Ровный цвет: яркость проходов и баланс белого', type: 'checkbox', value: true, showIf: function (v) { return !!v.color; },
           hint: 'Камера сканера меняет экспозицию: поздние проходы темнее, стена становится «рябой». Яркость проходов выравнивается — по всему облаку и в каждом месте, серые поверхности становятся серыми, тёмное облако осветляется тоновой кривой, как в Lixel Studio: середина ярче, тени не «молочные».' },
       ] }) : Promise.resolve(null));
-    if (!values) return;
+    }
+    if (!values) return auto ? { ok: false, cancelled: true, message: 'Отменено' } : undefined;
     var inPlace = values.target !== 'new', keepBackup = !inPlace || values.backup !== false;
-    if (inPlace && !keepBackup && window.__lxKit && window.__lxKit.ask) {
+    if (auto) keepBackup = false;   // r275: собранное облако промежуточное — копию исходника не оставляем
+    if (!auto && inPlace && !keepBackup && window.__lxKit && window.__lxKit.ask) {
       var sure = false; try { sure = await window.__lxKit.ask({ title: 'Заменить файл без копии?', message: 'Исходный файл ' + fname + ' будет заменён обработанным, копия не сохранится. Продолжить?', okLabel: 'Заменить', cancelLabel: 'Отмена' }); } catch (e) { sure = false; }
       if (!sure) return;
     }
@@ -548,10 +568,14 @@
       try {
         res = await api.refineScan({ path: file, posesPath: posesPath, dynamic: dyn, dynOpts: DYN_LEVELS[values.level] || DYN_LEVELS.normal, noise: !!values.noise, noiseLevel: values.noiseLevel || 'strong',
           thin: !!values.thin, color: !!values.color, align: values.align !== false, colorBalance: !!values.color && values.colorBalance !== false, photo: photo, xbinPath: xbinPath, inPlace: inPlace, keepBackup: keepBackup, jobId: jobId });
-      } finally { if (stopSub) { try { stopSub(); } catch (e) {} } }
+      } catch (e) { res = { ok: false, message: String((e && e.message) || e) }; }
+      finally { if (stopSub) { try { stopSub(); } catch (e) {} } }
     }, { onCancel: function () { try { api.cancelRefineScan(jobId); } catch (e) {} } });
-    if (!res) return;
-    if (!res.ok) { toast(res.cancelled ? 'Обработка отменена, файл не изменён' : ('Не удалось: ' + (res.message || res.error || 'ошибка'))); return; }
+    if (!res) return auto ? { ok: false, cancelled: true, message: 'Обработка не запущена' } : undefined;
+    if (!res.ok) {
+      if (auto) return { ok: false, cancelled: !!res.cancelled, message: res.cancelled ? 'отменена' : ((res.message || res.error) || 'ошибка') };
+      toast(res.cancelled ? 'Обработка отменена, файл не изменён' : ('Не удалось: ' + (res.message || res.error || 'ошибка'))); return;
+    }
     // ревизия 44: итог — одной короткой строкой, без технических подробностей
     var st = res.stats || {}, parts = [], al = st.align || null;
     if (values.noise) parts.push('шум −' + nfmt(st.noise || 0));
@@ -560,6 +584,10 @@
     if (photo) parts.push(res.photo ? 'цвет по фото' : 'цвет по фото не применён');
     if (values.thin || values.color) parts.push('стены и цвет выровнены');
     var msg = 'Готово за ' + Math.max(1, Math.round((st.ms || 0) / 1000)) + ' с: ' + parts.join(', ') + '.';
+    // r275: в авто-режиме облако открывает вызывающий (__bimXbinCloud) — ровно один раз и только финальный LAS,
+    // после сохранения map.las, если это папка сканера. Здесь лишь возвращаем результат и итог.
+    if (auto) return { ok: true, path: res.path, inPlace: !!res.inPlace, replaceError: res.replaceError || null, backupName: res.backupName || null,
+      stats: st, dynWarning: res.dynWarning || null, photo: res.photo || null, name: res.name || null, message: msg };
     var k = window.__lxKit;
     if (inPlace && res.inPlace) {
       // файл заменён — сразу показываем обработанное облако (кеш старого облака сбрасывается)

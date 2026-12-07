@@ -1249,7 +1249,11 @@ async function recolor(src, dst, a) {
       for (let j = 0, q = 0; j < c; j++, q += H.rl) {
         const b = bucketOf(buf.readDoubleLE(q + H.tOff)); if (b < 0) continue;
         const p = nextColor(b); if (p < 0) continue;
-        const C = rd[b].buf, m = c16 ? 257 : 1;
+        // r270: RGB в LAS (форматы 2/3/5/7/8/10) — 16-битные поля; кадры дают 8-битный цвет (0..255),
+        // поэтому ВСЕГДА масштабируем 8->16 бит. Раньше масштаб зависел от max входных цветов (colorMax),
+        // и для собранного из .xbin серого облака (RGB 0..255) цвет писался 8-битным в 16-битные поля —
+        // приложение показывало почти чёрное облако («сажа»).
+        const C = rd[b].buf, m = 257;
         buf.writeUInt16LE(C[p] * m, q + H.rgb); buf.writeUInt16LE(C[p + 1] * m, q + H.rgb + 2); buf.writeUInt16LE(C[p + 2] * m, q + H.rgb + 4); changed++;
       }
       fs.writeSync(ofd, buf, 0, c * H.rl, wpos); wpos += c * H.rl;

@@ -182,7 +182,8 @@ test('r37: форма сборки из .xbin — фильтр краёв, Чи�
   const app = read('renderer/app.js'), main = read('main.js'), pre = read('preload.js'), ext = read('renderer/lixel-tools-ext.js');
   assert.ok(app.includes("key: 'edge', label: 'Убрать «бахрому» у краёв и пыль в воздухе'") && app.includes("key: 'finish'"), 'поля формы');
   assert.ok(app.includes('API.xbinBuildCloud(p, jobId, density, { refine, color, edge })'), 'сборка .xbin с опциями r46 и фильтром краёв');
-  assert.ok(app.includes("ext.opRefineScan({ title: 'Чистовая обработка нового облака', photoOff: !!r.photo"), 'цепочка Чистовой обработки');
+  // r275: чистовая запускается автоматически по файлу r.path (без открытия промежуточного облака)
+  assert.ok(app.includes("ext.opRefineScan({ path: r.path, auto: true, photoOff: !!r.photo"), 'цепочка Чистовой обработки');
   assert.ok(pre.includes('edge: !(opts && opts.edge === false)'));
   assert.ok(main.includes("edge: a.edge !== false };") && main.includes('edge: Number(r.edge) || 0'));
   // r274: чистовая обработка — опции r46; новых стадий (уплотнение по сырому лидару, сосульки, стекло, тон) в окне нет.
