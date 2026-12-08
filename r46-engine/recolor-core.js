@@ -27,7 +27,9 @@ const path = require('node:path');
 const RGB_OFF = { 2: 20, 3: 28, 5: 28, 7: 30, 8: 30, 10: 30 };
 const T_OFF = { 1: 20, 3: 20, 4: 20, 5: 20, 6: 22, 7: 22, 8: 22, 9: 22, 10: 22 };
 
-const DEF = { window: 2.5, bucket: 2, K: 4, cell: 8, thetaMax: 1.35, thetaSharp: 0.95, dMin: 0.45, dMax: 35, depthRel: 0.04, depthRel3: 0.25, depthAbs: 0.05,
+// r276: dMax = 1e9 — фотоцвет БЕЗ ограничения дальности по просьбе пользователя (было dMax: 35 м:
+// точки дальше 35 м от камеры не получали цвет, в E2E r274 это давало 78,1 % окрашенных). dMin/thetaMax/depthRel не менялись.
+const DEF = { window: 2.5, bucket: 2, K: 4, cell: 8, thetaMax: 1.35, thetaSharp: 0.95, dMin: 0.45, dMax: 1e9, depthRel: 0.04, depthRel3: 0.25, depthAbs: 0.05,
   pilotFrames: 160, minCorr: 0.3, agree: 75, maskGrid: [40, 30], prefetch: 3, minPoints: 1000 };
 
 // ---- траектория с ориентацией: t,x,y,z,qx,qy,qz,qw (poses.csv Lixel) ----
@@ -134,7 +136,7 @@ function sampleRGB(img, u, v, out) {
 function makeProjector(R, o) {
   const cs = o.cell, gw = Math.ceil(R.w / cs) + 2, gh = Math.ceil(R.h / cs) + 2;
   const Z = new Float32Array(gw * gh), Z3 = new Float32Array(gw * gh), uv = new Float64Array(3);
-  const thMax = o.thetaMax, dMin = o.dMin, dMax = o.dMax;
+  const thMax = o.thetaMax, dMin = o.dMin, dMax = o.dMax;   // r276: dMax по умолчанию 1e9 — дальность цвет не ограничивает
   return function project(pts, Tcw, tf, W, visit) {
     Z.fill(Infinity);
     const a = Tcw;
